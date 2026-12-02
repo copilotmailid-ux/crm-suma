@@ -7,6 +7,7 @@ const pageTitles = {
   '/': 'Dashboard',
   '/students': 'Students',
   '/drives': 'Company Placement Drives',
+  '/willingness-forms': 'Willingness Forms',
   '/companies': 'Companies',
   '/placements': 'Placements',
   '/alumni': 'Alumni',

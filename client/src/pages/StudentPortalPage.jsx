@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { getDrives, applyForDrive } from '../api/driveApi';
+import { getDrives, applyForDrive, submitDriveWillingness } from '../api/driveApi';
 import { getEvents, registerForEvent, unregisterFromEvent } from '../api/eventApi';
 import { computeEventStatus } from '../utils/eventUtils';
 import {
@@ -27,6 +27,8 @@ import {
   HiOutlineUserGroup,
   HiOutlineHome,
   HiOutlineArrowRight,
+  HiOutlineClipboardCheck,
+  HiOutlineDocumentText,
 } from 'react-icons/hi';
 import toast from 'react-hot-toast';
 import Loader from '../components/common/Loader';
@@ -35,10 +37,20 @@ import '../styles/studentPortal.css';
 const tabTitles = {
   dashboard: 'Student Placement Hub & Dashboard',
   drives: 'Placement Drives',
+  willingness: 'Drive Willingness Forms',
   events: 'Training & Events',
   profile: 'Candidate Profile',
   password: 'Security Settings',
 };
+
+const NOT_WILLING_REASON_CHIPS = [
+  'Already Placed',
+  'Higher Studies',
+  'Preparing for Govt Exams',
+  'Location / Package Mismatch',
+  'Personal / Family Reasons',
+  'Not Interested in Role',
+];
 
 const StudentPortalPage = () => {
   const { student, logout, updateStudentProfile, changeStudentPassword } = useAuth();
@@ -47,6 +59,7 @@ const StudentPortalPage = () => {
 
   const getInitialTab = () => {
     const path = (location.pathname || '').toLowerCase();
+    if (path.includes('/willingness')) return 'willingness';
     if (path.includes('/drives')) return 'drives';
     if (path.includes('/events')) return 'events';
     if (path.includes('/profile')) return 'profile';
@@ -586,6 +599,120 @@ const StudentPortalPage = () => {
   };
 
   const [preferredRole, setPreferredRole] = useState('');
+  const [willingnessSearch, setWillingnessSearch] = useState('');
+  const [willingnessFilter, setWillingnessFilter] = useState('all');
+  const [willingnessModalDrive, setWillingnessModalDrive] = useState(null);
+  const [willingnessForm, setWillingnessForm] = useState({
+    status: 'willing',
+    reason: '',
+    preferredRole: '',
+    declarationAccepted: true,
+  });
+  const [submittingWillingness, setSubmittingWillingness] = useState(false);
+
+  const getStudentWillingness = (drive) => {
+    if (!student || !drive) return null;
+    const sId = student._id.toString();
+    const explicit = (drive.willingnessResponses || []).find(
+      (w) => (w.studentId?._id || w.studentId)?.toString() === sId
+    );
+    if (explicit) {
+      return {
+        status: explicit.status,
+        reason: explicit.reason || '',
+        preferredRole: explicit.preferredRole || '',
+        declarationAccepted: explicit.declarationAccepted !== false,
+        submittedAt: explicit.submittedAt,
+        updatedAt: explicit.updatedAt,
+      };
+    }
+    const isRegistered = (drive.registeredStudents || []).some(
+      (s) => (s._id || s).toString() === sId
+    );
+    if (isRegistered) {
+      return {
+        status: 'willing',
+        reason: 'Registered via Student Portal',
+        preferredRole: '',
+        declarationAccepted: true,
+        submittedAt: drive.updatedAt || drive.createdAt,
+        updatedAt: drive.updatedAt || drive.createdAt,
+      };
+    }
+    return null;
+  };
+
+  const isDriveWillingnessLocked = (drive) => {
+    if (!student || !drive) return false;
+    if (drive.status === 'Cancelled') return true;
+    const sId = student._id.toString();
+    if (
+      (drive.finalSelectedStudents || []).some(
+        (f) => (f.studentId?._id || f.studentId)?.toString() === sId
+      )
+    ) {
+      return true;
+    }
+    return (drive.rounds || []).some((r) =>
+      (r.candidates || []).some((c) => {
+        const cid = (c.studentId?._id || c.studentId)?.toString();
+        if (cid !== sId) return false;
+        if (r.roundNumber > 1) return true;
+        return c.status && c.status !== 'pending';
+      })
+    );
+  };
+
+  const openWillingnessModal = (drive, preferredStatus = null) => {
+    const { eligible } = checkEligibility(drive);
+    if (!eligible) {
+      toast.error('Willingness option is only available for drives you are eligible for.');
+      return;
+    }
+    const existing = getStudentWillingness(drive);
+    setWillingnessForm({
+      status: preferredStatus || existing?.status || 'willing',
+      reason: existing?.reason || '',
+      preferredRole: existing?.preferredRole || '',
+      declarationAccepted: true,
+    });
+    setWillingnessModalDrive(drive);
+  };
+
+  const handleWillingnessSubmit = async (e) => {
+    e.preventDefault();
+    if (!willingnessModalDrive) return;
+
+    if (willingnessForm.status === 'not_willing' && !willingnessForm.reason.trim()) {
+      toast.error('Please select or enter a reason for Not Willing');
+      return;
+    }
+
+    if (willingnessForm.status === 'willing' && !willingnessForm.declarationAccepted) {
+      toast.error('Please accept the placement declaration to confirm your willingness');
+      return;
+    }
+
+    setSubmittingWillingness(true);
+    try {
+      const res = await submitDriveWillingness(willingnessModalDrive._id, {
+        status: willingnessForm.status,
+        reason: willingnessForm.reason.trim(),
+        preferredRole: willingnessForm.status === 'willing' ? willingnessForm.preferredRole : '',
+        declarationAccepted: willingnessForm.declarationAccepted,
+      });
+      toast.success(res.data?.message || 'Drive willingness submitted successfully!');
+      setWillingnessModalDrive(null);
+      if (selectedDrive && selectedDrive._id === willingnessModalDrive._id) {
+        setSelectedDrive(null);
+      }
+      fetchDrivesList();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to submit drive willingness');
+    } finally {
+      setSubmittingWillingness(false);
+    }
+  };
 
   const handleApply = async (driveId, companyName, roleChoice = '') => {
     try {
@@ -659,6 +786,33 @@ const StudentPortalPage = () => {
     .filter((d) => d.status === 'Upcoming' || !d.status)
     .sort((a, b) => new Date(a.driveDate || 0) - new Date(b.driveDate || 0));
 
+  const eligibleDeptDrives = deptDrives.filter((d) => checkEligibility(d).eligible);
+
+  const pendingWillingnessCount = eligibleDeptDrives.filter(
+    (d) => d.status !== 'Cancelled' && !getStudentWillingness(d)
+  ).length;
+  const willingDrivesCount = eligibleDeptDrives.filter(
+    (d) => getStudentWillingness(d)?.status === 'willing'
+  ).length;
+  const notWillingDrivesCount = eligibleDeptDrives.filter(
+    (d) => getStudentWillingness(d)?.status === 'not_willing'
+  ).length;
+
+  const filteredWillingnessDrives = eligibleDeptDrives.filter((d) => {
+    const q = willingnessSearch.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      d.companyName?.toLowerCase().includes(q) ||
+      d.role?.toLowerCase().includes(q) ||
+      d.jobLocation?.toLowerCase().includes(q);
+    if (!matchesSearch) return false;
+    const w = getStudentWillingness(d);
+    if (willingnessFilter === 'pending') return !w;
+    if (willingnessFilter === 'willing') return w?.status === 'willing';
+    if (willingnessFilter === 'not_willing') return w?.status === 'not_willing';
+    return true;
+  });
+
   const upcomingEvents = [...deptEvents]
     .filter((e) => e.status === 'Upcoming' || e.status === 'Ongoing')
     .sort((a, b) => new Date(a.eventDate || 0) - new Date(b.eventDate || 0));
@@ -702,6 +856,40 @@ const StudentPortalPage = () => {
           >
             <span className="nav-icon"><HiOutlineBriefcase /></span>
             <span className="nav-text">Placement Drives</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'willingness' ? 'active' : ''}`}
+            onClick={() => handleTabChange('willingness')}
+            style={{
+              width: '100%',
+              border: 'none',
+              textAlign: 'left',
+              background: activeTab === 'willingness' ? 'var(--accent-gradient)' : 'transparent',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <span className="nav-icon"><HiOutlineClipboardCheck /></span>
+              <span className="nav-text">Drive Willingness</span>
+            </div>
+            {pendingWillingnessCount > 0 && (
+              <span
+                style={{
+                  background: activeTab === 'willingness' ? '#c59e51' : 'rgba(197, 158, 81, 0.25)',
+                  color: activeTab === 'willingness' ? '#0b1d37' : '#c59e51',
+                  fontSize: '0.68rem',
+                  fontWeight: 800,
+                  padding: '2px 7px',
+                  borderRadius: '10px',
+                }}
+              >
+                {pendingWillingnessCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -1047,7 +1235,7 @@ const StudentPortalPage = () => {
                                 )}
                               </div>
 
-                              <div style={{ display: 'flex', gap: '6px' }}>
+                              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                                 <button
                                   type="button"
                                   className="btn btn-secondary"
@@ -1056,6 +1244,26 @@ const StudentPortalPage = () => {
                                 >
                                   Details
                                 </button>
+                                {eligible && !isDriveWillingnessLocked(d) && (() => {
+                                  const w = getStudentWillingness(d);
+                                  return (
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary"
+                                      style={{
+                                        padding: '4px 10px',
+                                        fontSize: '0.75rem',
+                                        borderColor: w?.status === 'willing' ? '#86efac' : w?.status === 'not_willing' ? '#fecaca' : '#fcd34d',
+                                        background: w?.status === 'willing' ? '#f0fdf4' : w?.status === 'not_willing' ? '#fef2f2' : '#fffbeb',
+                                        color: w?.status === 'willing' ? '#15803d' : w?.status === 'not_willing' ? '#dc2626' : '#b45309',
+                                        fontWeight: 700,
+                                      }}
+                                      onClick={() => openWillingnessModal(d)}
+                                    >
+                                      {w?.status === 'willing' ? '✓ Willing' : w?.status === 'not_willing' ? '✕ Not Willing' : 'Willingness'}
+                                    </button>
+                                  );
+                                })()}
                                 {!isRegistered && eligible && (
                                   <button
                                     type="button"
@@ -1499,7 +1707,7 @@ const StudentPortalPage = () => {
                             Deadline: {new Date(drive.registrationDeadline).toLocaleDateString('en-IN')}
                           </span>
 
-                          <div style={{ display: 'flex', gap: '8px' }}>
+                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                             <button
                               type="button"
                               className="btn btn-secondary"
@@ -1508,6 +1716,27 @@ const StudentPortalPage = () => {
                             >
                               Details
                             </button>
+
+                            {eligible && !isDriveWillingnessLocked(drive) && (() => {
+                              const w = getStudentWillingness(drive);
+                              return (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  style={{
+                                    padding: '6px 12px',
+                                    fontSize: '0.8rem',
+                                    borderColor: w?.status === 'willing' ? '#86efac' : w?.status === 'not_willing' ? '#fecaca' : '#fcd34d',
+                                    background: w?.status === 'willing' ? '#f0fdf4' : w?.status === 'not_willing' ? '#fef2f2' : '#fffbeb',
+                                    color: w?.status === 'willing' ? '#15803d' : w?.status === 'not_willing' ? '#dc2626' : '#b45309',
+                                    fontWeight: 700,
+                                  }}
+                                  onClick={() => openWillingnessModal(drive)}
+                                >
+                                  {w?.status === 'willing' ? '✓ Willing' : w?.status === 'not_willing' ? '✕ Not Willing' : 'Willingness'}
+                                </button>
+                              );
+                            })()}
 
                             {isRegistered ? (
                               <span className="badge badge-success" style={{ padding: '6px 12px' }}>
@@ -1525,6 +1754,208 @@ const StudentPortalPage = () => {
                               </button>
                             )}
                           </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB: DRIVE WILLINGNESS FORMS (ELIGIBLE DRIVES ONLY) */}
+          {activeTab === 'willingness' && (
+            <div>
+              {/* Willingness Overview Banner */}
+              <div
+                style={{
+                  background: 'linear-gradient(135deg, #0b1d37 0%, #17345e 65%, #1e4276 100%)',
+                  borderRadius: '14px',
+                  padding: '20px 24px',
+                  color: '#ffffff',
+                  marginBottom: '20px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '16px',
+                  boxShadow: '0 8px 24px rgba(11, 29, 55, 0.14)',
+                }}
+              >
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 800 }}>
+                    Drive Willingness ({student.department})
+                  </h3>
+                  <p style={{ margin: '4px 0 0', fontSize: '0.84rem', color: 'rgba(255,255,255,0.82)' }}>
+                    Showing only drives you are eligible for. Mark Willing or Not Willing for Placement Cell department records.
+                  </p>
+                </div>
+
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                  <div style={{ background: 'rgba(255,255,255,0.1)', padding: '10px 14px', borderRadius: '10px', textAlign: 'center', minWidth: '78px' }}>
+                    <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#86efac' }}>{willingDrivesCount}</div>
+                    <div style={{ fontSize: '0.68rem', color: 'rgba(255,255,255,0.75)', textTransform: 'uppercase' }}>Willing</div>
+                  </div>
+                  <div style={{ background: 'rgba(255,255,255,0.1)', padding: '10px 14px', borderRadius: '10px', textAlign: 'center', minWidth: '78px' }}>
+                    <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#fca5a5' }}>{notWillingDrivesCount}</div>
+                    <div style={{ fontSize: '0.68rem', color: 'rgba(255,255,255,0.75)', textTransform: 'uppercase' }}>Not Willing</div>
+                  </div>
+                  <div style={{ background: 'rgba(255,255,255,0.1)', padding: '10px 14px', borderRadius: '10px', textAlign: 'center', minWidth: '78px' }}>
+                    <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#fde047' }}>{pendingWillingnessCount}</div>
+                    <div style={{ fontSize: '0.68rem', color: 'rgba(255,255,255,0.75)', textTransform: 'uppercase' }}>Pending</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Simple Filter Bar */}
+              <div className="student-filter-bar" style={{ marginBottom: '18px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {[
+                    { key: 'all', label: `Eligible Drives (${eligibleDeptDrives.length})` },
+                    { key: 'pending', label: `Pending (${pendingWillingnessCount})` },
+                    { key: 'willing', label: `Willing (${willingDrivesCount})` },
+                    { key: 'not_willing', label: `Not Willing (${notWillingDrivesCount})` },
+                  ].map((pill) => (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      className={`btn btn-sm ${willingnessFilter === pill.key ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={() => setWillingnessFilter(pill.key)}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="search-bar" style={{ minWidth: '220px' }}>
+                  <HiOutlineSearch className="search-icon" />
+                  <input
+                    type="text"
+                    placeholder="Search company or role..."
+                    value={willingnessSearch}
+                    onChange={(e) => setWillingnessSearch(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {loadingDrives ? (
+                <Loader />
+              ) : filteredWillingnessDrives.length === 0 ? (
+                <div className="empty-state">
+                  <p>
+                    {eligibleDeptDrives.length === 0
+                      ? 'You are not eligible for any active placement drives at this time.'
+                      : 'No eligible placement drives match your current filter.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="drives-grid">
+                  {filteredWillingnessDrives.map((drive) => {
+                    const willingness = getStudentWillingness(drive);
+                    const locked = isDriveWillingnessLocked(drive);
+
+                    return (
+                      <div key={drive._id} className="drive-card">
+                        <div className="drive-card-header">
+                          <div>
+                            <div className="drive-company-name">{drive.companyName}</div>
+                            <div className="drive-role-title">
+                              {drive.role} • {drive.driveDate ? new Date(drive.driveDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'TBA'}
+                            </div>
+                          </div>
+                          <div className="drive-package-badge">₹{drive.package} LPA</div>
+                        </div>
+
+                        {/* Current Willingness Status */}
+                        <div
+                          style={{
+                            padding: '10px 12px',
+                            borderRadius: '10px',
+                            marginBottom: '14px',
+                            fontSize: '0.82rem',
+                            background:
+                              willingness?.status === 'willing'
+                                ? '#f0fdf4'
+                                : willingness?.status === 'not_willing'
+                                ? '#fef2f2'
+                                : '#fffbeb',
+                            border: `1px solid ${
+                              willingness?.status === 'willing'
+                                ? '#86efac'
+                                : willingness?.status === 'not_willing'
+                                ? '#fecaca'
+                                : '#fde68a'
+                            }`,
+                            color:
+                              willingness?.status === 'willing'
+                                ? '#15803d'
+                                : willingness?.status === 'not_willing'
+                                ? '#b91c1c'
+                                : '#b45309',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontWeight: 700 }}>
+                            <span>
+                              {willingness?.status === 'willing'
+                                ? '✓ Willing'
+                                : willingness?.status === 'not_willing'
+                                ? '✕ Not Willing'
+                                : '⏳ Pending Response'}
+                            </span>
+                            {willingness?.submittedAt && (
+                              <span style={{ fontSize: '0.7rem', fontWeight: 600, opacity: 0.85 }}>
+                                {new Date(willingness.updatedAt || willingness.submittedAt).toLocaleDateString('en-IN')}
+                              </span>
+                            )}
+                          </div>
+                          {willingness?.preferredRole && (
+                            <div style={{ fontSize: '0.76rem', marginTop: '3px' }}>
+                              Role: {willingness.preferredRole}
+                            </div>
+                          )}
+                          {willingness?.status === 'not_willing' && willingness?.reason && (
+                            <div style={{ fontSize: '0.76rem', marginTop: '3px' }}>
+                              Reason: {willingness.reason}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="drive-card-footer">
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                            onClick={() => setSelectedDrive(drive)}
+                          >
+                            Details
+                          </button>
+
+                          {locked ? (
+                            <span className="badge badge-info" style={{ padding: '6px 10px' }}>
+                              {drive.status === 'Cancelled' ? 'Drive Cancelled' : 'Locked (In Selection)'}
+                            </span>
+                          ) : (
+                            <div style={{ display: 'flex', gap: '8px' }}>
+                              <button
+                                type="button"
+                                className={`btn ${willingness?.status === 'willing' ? 'btn-secondary' : 'btn-primary'}`}
+                                style={{ padding: '6px 14px', fontSize: '0.8rem' }}
+                                onClick={() => openWillingnessModal(drive, 'willing')}
+                              >
+                                {willingness ? 'Update' : '✓ Willing'}
+                              </button>
+                              {!willingness && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  style={{ padding: '6px 12px', fontSize: '0.8rem', color: '#dc2626', borderColor: '#fecaca' }}
+                                  onClick={() => openWillingnessModal(drive, 'not_willing')}
+                                >
+                                  ✕ Not Willing
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -2592,6 +3023,16 @@ const StudentPortalPage = () => {
                     >
                       Close
                     </button>
+                    {eligible && !isDriveWillingnessLocked(selectedDrive) && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => openWillingnessModal(selectedDrive)}
+                      >
+                        <HiOutlineDocumentText />{' '}
+                        {getStudentWillingness(selectedDrive) ? 'Update Willingness' : 'Willingness Form'}
+                      </button>
+                    )}
                     {isRegistered ? (
                       <span className="badge badge-success" style={{ padding: '8px 16px', fontSize: '0.85rem' }}>
                         ✓ Registered for this Drive
@@ -2616,6 +3057,202 @@ const StudentPortalPage = () => {
                       </button>
                     )}
                   </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Simple Drive Willingness Form Modal (Eligible Students Only) */}
+          {willingnessModalDrive && (() => {
+            const isLocked = isDriveWillingnessLocked(willingnessModalDrive);
+
+            return (
+              <div className="form-overlay" onClick={() => setWillingnessModalDrive(null)}>
+                <div
+                  className="form-modal"
+                  style={{ maxWidth: '480px', maxHeight: '90vh', overflowY: 'auto' }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="form-header">
+                    <div>
+                      <h3 className="form-title" style={{ margin: 0 }}>
+                        Drive Willingness Form
+                      </h3>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                        {willingnessModalDrive.companyName} • {willingnessModalDrive.role} (₹{willingnessModalDrive.package} LPA)
+                      </div>
+                    </div>
+                    <button className="form-close" onClick={() => setWillingnessModalDrive(null)}>
+                      ×
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleWillingnessSubmit}>
+                    <div className="form-body">
+                      {/* Compact 1-line student info */}
+                      <div
+                        style={{
+                          background: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: '8px',
+                          padding: '9px 12px',
+                          marginBottom: '14px',
+                          fontSize: '0.82rem',
+                          color: '#334155',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: '6px',
+                        }}
+                      >
+                        <span><strong>{student.name}</strong> ({student.rollNumber})</span>
+                        <span>{student.department} • CGPA {student.cgpa || 0}</span>
+                      </div>
+
+                      {/* Simple 2-option toggle */}
+                      <div className="form-group" style={{ marginBottom: '14px' }}>
+                        <label className="form-label" style={{ fontWeight: 700 }}>
+                          Are you willing to attend this drive? *
+                        </label>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginTop: '6px' }}>
+                          <button
+                            type="button"
+                            disabled={isLocked}
+                            onClick={() => setWillingnessForm({ ...willingnessForm, status: 'willing' })}
+                            style={{
+                              padding: '11px 12px',
+                              borderRadius: '8px',
+                              border: `2px solid ${willingnessForm.status === 'willing' ? '#059669' : '#e2e8f0'}`,
+                              background: willingnessForm.status === 'willing' ? '#ecfdf5' : '#ffffff',
+                              color: willingnessForm.status === 'willing' ? '#065f46' : '#334155',
+                              fontWeight: 700,
+                              fontSize: '0.9rem',
+                              cursor: isLocked ? 'not-allowed' : 'pointer',
+                            }}
+                          >
+                            ✓ Willing
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isLocked}
+                            onClick={() => setWillingnessForm({ ...willingnessForm, status: 'not_willing' })}
+                            style={{
+                              padding: '11px 12px',
+                              borderRadius: '8px',
+                              border: `2px solid ${willingnessForm.status === 'not_willing' ? '#dc2626' : '#e2e8f0'}`,
+                              background: willingnessForm.status === 'not_willing' ? '#fef2f2' : '#ffffff',
+                              color: willingnessForm.status === 'not_willing' ? '#991b1b' : '#334155',
+                              fontWeight: 700,
+                              fontSize: '0.9rem',
+                              cursor: isLocked ? 'not-allowed' : 'pointer',
+                            }}
+                          >
+                            ✕ Not Willing
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Preferred Role (only if Willing and multiple roles exist) */}
+                      {willingnessForm.status === 'willing' &&
+                        willingnessModalDrive.roles &&
+                        willingnessModalDrive.roles.length > 1 && (
+                          <div className="form-group" style={{ marginBottom: '12px' }}>
+                            <label className="form-label">Preferred Role (Optional)</label>
+                            <select
+                              className="form-select"
+                              value={willingnessForm.preferredRole}
+                              onChange={(e) => setWillingnessForm({ ...willingnessForm, preferredRole: e.target.value })}
+                            >
+                              <option value="">Any Role</option>
+                              {willingnessModalDrive.roles.map((r, i) => (
+                                <option key={i} value={r}>{r}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                      {/* Reason (only when Not Willing) */}
+                      {willingnessForm.status === 'not_willing' && (
+                        <div className="form-group" style={{ marginBottom: '12px' }}>
+                          <label className="form-label">Reason *</label>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+                            {NOT_WILLING_REASON_CHIPS.map((chip) => (
+                              <button
+                                key={chip}
+                                type="button"
+                                onClick={() => setWillingnessForm({ ...willingnessForm, reason: chip })}
+                                style={{
+                                  padding: '4px 10px',
+                                  fontSize: '0.74rem',
+                                  borderRadius: '14px',
+                                  border: `1px solid ${willingnessForm.reason === chip ? '#dc2626' : '#cbd5e1'}`,
+                                  background: willingnessForm.reason === chip ? '#fee2e2' : '#f8fafc',
+                                  color: willingnessForm.reason === chip ? '#991b1b' : '#475569',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {chip}
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            type="text"
+                            className="form-input"
+                            required
+                            placeholder="Enter reason..."
+                            value={willingnessForm.reason}
+                            onChange={(e) => setWillingnessForm({ ...willingnessForm, reason: e.target.value })}
+                          />
+                        </div>
+                      )}
+
+                      {/* Simple 1-line confirmation when Willing */}
+                      {willingnessForm.status === 'willing' && (
+                        <label
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            fontSize: '0.8rem',
+                            color: '#334155',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={willingnessForm.declarationAccepted}
+                            onChange={(e) =>
+                              setWillingnessForm({ ...willingnessForm, declarationAccepted: e.target.checked })
+                            }
+                          />
+                          <span>I confirm my participation for this placement drive.</span>
+                        </label>
+                      )}
+                    </div>
+
+                    <div className="form-footer">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => setWillingnessModalDrive(null)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={submittingWillingness || isLocked}
+                      >
+                        {submittingWillingness
+                          ? 'Submitting...'
+                          : willingnessForm.status === 'willing'
+                          ? 'Confirm Willingness'
+                          : 'Submit Not Willing'}
+                      </button>
+                    </div>
+                  </form>
                 </div>
               </div>
             );

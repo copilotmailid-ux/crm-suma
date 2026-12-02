@@ -29,3 +29,7 @@ export const getEmailConfig = () => api.get('/drives/email-config');
 export const saveEmailConfig = (data) => api.post('/drives/email-config', data);
 export const uploadDriveOfferLetter = (id, data) =>
   api.post(`/drives/${id}/offer-letter`, data);
+export const submitDriveWillingness = (id, data) =>
+  api.post(`/drives/${id}/willingness`, data);
+export const getDriveWillingness = (id, params) =>
+  api.get(`/drives/${id}/willingness`, { params });

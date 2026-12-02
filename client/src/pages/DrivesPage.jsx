@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   HiOutlinePlus,
   HiOutlinePencil,
@@ -9,6 +10,7 @@ import {
   HiOutlineCalendar,
   HiOutlineCash,
   HiOutlineBriefcase,
+  HiOutlineDocumentText,
 } from 'react-icons/hi';
 import { getDrives, createDrive, updateDrive, deleteDrive } from '../api/driveApi';
 import { getCompanies, getAllCompanies } from '../api/companyApi';
@@ -126,6 +128,7 @@ const emptyDriveForm = {
 };
 
 const DrivesPage = () => {
+  const navigate = useNavigate();
   const [drives, setDrives] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -561,8 +564,16 @@ const DrivesPage = () => {
                         <HiOutlineUserGroup /> {d.registeredStudents?.length || 0}
                       </span>
                     </td>
-                    <td style={{ textAlign: 'center', width: '96px' }}>
+                    <td style={{ textAlign: 'center', width: '128px' }}>
                       <div className="table-actions" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
+                        <button
+                          className="btn-icon"
+                          style={{ width: '28px', height: '28px' }}
+                          title="Department-wise Willingness Forms"
+                          onClick={() => navigate(`/willingness-forms?driveId=${d._id}`)}
+                        >
+                          <HiOutlineDocumentText style={{ fontSize: '0.9rem' }} />
+                        </button>
                         <button
                           className="btn-icon"
                           style={{ width: '28px', height: '28px' }}

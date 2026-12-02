@@ -333,6 +333,133 @@ exports.deleteDrive = async (req, res, next) => {
   }
 };
 
+const DEFAULT_DEPARTMENTS = ['CSE', 'IT', 'AIDS', 'AIML', 'ECE', 'EEE', 'ME', 'CE'];
+
+const evaluateStudentEligibility = (student, drive) => {
+  const reasons = [];
+
+  if (
+    Array.isArray(drive.eligibleDepartments) &&
+    drive.eligibleDepartments.length > 0 &&
+    !drive.eligibleDepartments.includes(student.department)
+  ) {
+    reasons.push(`Department (${student.department}) not eligible`);
+  }
+
+  if (drive.minCgpa && Number(student.cgpa || 0) < Number(drive.minCgpa)) {
+    reasons.push(`Min CGPA ${drive.minCgpa} required (has ${student.cgpa || 0})`);
+  }
+
+  if (
+    drive.maxCurrentArrears !== undefined &&
+    Number(student.currentArrears || 0) > Number(drive.maxCurrentArrears)
+  ) {
+    reasons.push(`Max ${drive.maxCurrentArrears} arrears allowed (has ${student.currentArrears || 0})`);
+  }
+
+  if (drive.minTenthMarks && Number(student.tenthPercentage || 0) < Number(drive.minTenthMarks)) {
+    reasons.push(`Min ${drive.minTenthMarks}% in 10th required`);
+  }
+
+  if (drive.minTwelfthMarks && Number(student.twelfthPercentage || 0) < Number(drive.minTwelfthMarks)) {
+    reasons.push(`Min ${drive.minTwelfthMarks}% in 12th/Diploma required`);
+  }
+
+  return { eligible: reasons.length === 0, reasons };
+};
+
+const upsertDriveWillingness = (drive, studentId, { status, reason = '', preferredRole = '', declarationAccepted = true }) => {
+  if (!drive.willingnessResponses) {
+    drive.willingnessResponses = [];
+  }
+  const sidStr = studentId.toString();
+  const now = new Date();
+  const existing = drive.willingnessResponses.find(
+    (w) => w.studentId && w.studentId.toString() === sidStr
+  );
+
+  if (existing) {
+    existing.status = status;
+    existing.reason = reason;
+    existing.preferredRole = preferredRole;
+    existing.declarationAccepted = declarationAccepted;
+    existing.updatedAt = now;
+    if (!existing.submittedAt) existing.submittedAt = now;
+    return existing;
+  }
+
+  const entry = {
+    studentId,
+    status,
+    reason,
+    preferredRole,
+    declarationAccepted,
+    submittedAt: now,
+    updatedAt: now,
+  };
+  drive.willingnessResponses.push(entry);
+  return drive.willingnessResponses[drive.willingnessResponses.length - 1];
+};
+
+const syncStudentRegistrationInDrive = (drive, studentId, preferredRole = '') => {
+  const sidStr = studentId.toString();
+  if (!drive.registeredStudents) drive.registeredStudents = [];
+  const alreadyRegistered = drive.registeredStudents.some((id) => id.toString() === sidStr);
+
+  if (!alreadyRegistered) {
+    drive.registeredStudents.push(studentId);
+  }
+
+  if (preferredRole) {
+    if (!drive.registeredRolePreferences) drive.registeredRolePreferences = [];
+    const existingPref = drive.registeredRolePreferences.find(
+      (p) => p.studentId && p.studentId.toString() === sidStr
+    );
+    if (existingPref) {
+      existingPref.preferredRole = preferredRole;
+    } else {
+      drive.registeredRolePreferences.push({
+        studentId,
+        preferredRole,
+      });
+    }
+  }
+
+  if (drive.rounds && drive.rounds.length > 0) {
+    const round1 = drive.rounds.find((r) => r.roundNumber === 1);
+    if (round1) {
+      if (!round1.candidates) round1.candidates = [];
+      const inRound1 = round1.candidates.some(
+        (c) => c.studentId && c.studentId.toString() === sidStr
+      );
+      if (!inRound1) {
+        round1.candidates.push({
+          studentId,
+          status: 'pending',
+        });
+      }
+    }
+  }
+};
+
+const hasEvaluatedRoundProgress = (drive, studentId) => {
+  const sidStr = studentId.toString();
+  if (
+    (drive.finalSelectedStudents || []).some(
+      (f) => f.studentId && f.studentId.toString() === sidStr
+    )
+  ) {
+    return true;
+  }
+  return (drive.rounds || []).some((r) =>
+    (r.candidates || []).some((c) => {
+      if (!c.studentId || c.studentId.toString() !== sidStr) return false;
+      if (r.roundNumber > 1) return true;
+      return c.status && c.status !== 'pending';
+    })
+  );
+};
+
 // @desc    Student applies / registers for drive
 // @route   POST /api/drives/:id/apply
 exports.applyForDrive = async (req, res, next) => {
@@ -376,30 +503,13 @@ exports.applyForDrive = async (req, res, next) => {
       return res.status(400).json({ message: 'You have already registered for this placement drive' });
     }
 
-    drive.registeredStudents.push(student._id);
-    if (req.body.preferredRole) {
-      if (!drive.registeredRolePreferences) drive.registeredRolePreferences = [];
-      drive.registeredRolePreferences.push({
-        studentId: student._id,
-        preferredRole: String(req.body.preferredRole).trim(),
-      });
-    }
-
-    // Also add student to Round 1 candidates if rounds exist
-    if (drive.rounds && drive.rounds.length > 0) {
-      const round1 = drive.rounds.find((r) => r.roundNumber === 1);
-      if (round1) {
-        const inRound1 = round1.candidates.some(
-          (c) => c.studentId.toString() === student._id.toString()
-        );
-        if (!inRound1) {
-          round1.candidates.push({
-            studentId: student._id,
-            status: 'pending',
-          });
-        }
-      }
-    }
+    const prefRole = req.body.preferredRole ? String(req.body.preferredRole).trim() : '';
+    syncStudentRegistrationInDrive(drive, student._id, prefRole);
+    upsertDriveWillingness(drive, student._id, {
+      status: 'willing',
+      preferredRole: prefRole,
+      declarationAccepted: true,
+    });
 
     await drive.save();
 
@@ -1678,6 +1788,325 @@ exports.uploadDriveOfferLetter = async (req, res, next) => {
         name: fileName,
         uploadedAt: now,
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Student submits or updates willingness for a placement drive
+// @route   POST /api/drives/:id/willingness
+exports.submitDriveWillingness = async (req, res, next) => {
+  try {
+    const drive = await Drive.findById(req.params.id);
+    if (!drive) {
+      return res.status(404).json({ message: 'Placement drive not found' });
+    }
+
+    if (drive.status === 'Cancelled') {
+      return res.status(400).json({ message: 'This placement drive has been cancelled.' });
+    }
+
+    const student = req.student;
+    const { status, reason = '', preferredRole = '', declarationAccepted } = req.body;
+
+    if (!['willing', 'not_willing'].includes(status)) {
+      return res.status(400).json({ message: 'Willingness status must be either willing or not_willing' });
+    }
+
+    const eligibility = evaluateStudentEligibility(student, drive);
+    if (!eligibility.eligible) {
+      return res.status(400).json({
+        message: `Only eligible students can submit willingness for this drive: ${eligibility.reasons.join(' • ')}`,
+      });
+    }
+
+    const cleanReason = String(reason || '').trim();
+    const cleanRole = String(preferredRole || '').trim();
+
+    if (status === 'willing') {
+      if (declarationAccepted === false) {
+        return res.status(400).json({
+          message: 'Please accept the placement willingness declaration before submitting.',
+        });
+      }
+
+      const entry = upsertDriveWillingness(drive, student._id, {
+        status: 'willing',
+        reason: cleanReason,
+        preferredRole: cleanRole,
+        declarationAccepted: true,
+      });
+      syncStudentRegistrationInDrive(drive, student._id, cleanRole);
+      await drive.save();
+
+      return res.json({
+        message: `Willingness confirmed for ${drive.companyName} drive!`,
+        willingness: entry,
+        registered: true,
+      });
+    }
+
+    // status === 'not_willing'
+    if (!cleanReason) {
+      return res.status(400).json({
+        message: 'Please provide a reason when marking Not Willing.',
+      });
+    }
+
+    if (hasEvaluatedRoundProgress(drive, student._id)) {
+      return res.status(400).json({
+        message: 'You have already progressed in selection rounds for this drive and cannot change to Not Willing.',
+      });
+    }
+
+    const entry = upsertDriveWillingness(drive, student._id, {
+      status: 'not_willing',
+      reason: cleanReason,
+      preferredRole: '',
+      declarationAccepted: declarationAccepted !== false,
+    });
+
+    // Cleanly withdraw pending registration if student changed from willing/applied to not_willing
+    const sidStr = student._id.toString();
+    drive.registeredStudents = (drive.registeredStudents || []).filter(
+      (id) => id.toString() !== sidStr
+    );
+    drive.registeredRolePreferences = (drive.registeredRolePreferences || []).filter(
+      (p) => p.studentId && p.studentId.toString() !== sidStr
+    );
+    const round1 = (drive.rounds || []).find((r) => r.roundNumber === 1);
+    if (round1 && Array.isArray(round1.candidates)) {
+      round1.candidates = round1.candidates.filter(
+        (c) => !(c.studentId && c.studentId.toString() === sidStr && c.status === 'pending')
+      );
+    }
+
+    await drive.save();
+
+    return res.json({
+      message: `Not Willing status recorded for ${drive.companyName} drive.`,
+      willingness: entry,
+      registered: false,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Get department-wise willingness report for a placement drive (Admin)
+// @route   GET /api/drives/:id/willingness
+exports.getDriveWillingnessReport = async (req, res, next) => {
+  try {
+    if (req.userRole !== 'admin') {
+      return res.status(403).json({ message: 'Admin access required to view willingness reports' });
+    }
+
+    const drive = await Drive.findById(req.params.id).populate('companyId', 'name industry website location');
+    if (!drive) {
+      return res.status(404).json({ message: 'Placement drive not found' });
+    }
+
+    const { department = 'ALL', batch = 'ALL', status = 'ALL', eligibleOnly = 'true', search = '' } = req.query;
+
+    const baseDepartments =
+      Array.isArray(drive.eligibleDepartments) && drive.eligibleDepartments.length > 0
+        ? drive.eligibleDepartments
+        : DEFAULT_DEPARTMENTS;
+
+    // Build lookup maps for willingness and registration
+    const willingnessMap = new Map();
+    (drive.willingnessResponses || []).forEach((w) => {
+      if (w.studentId) {
+        willingnessMap.set(w.studentId.toString(), w);
+      }
+    });
+
+    const registeredSet = new Set(
+      (drive.registeredStudents || []).map((id) => id.toString()).filter(Boolean)
+    );
+
+    const rolePrefMap = new Map();
+    (drive.registeredRolePreferences || []).forEach((p) => {
+      if (p.studentId) rolePrefMap.set(p.studentId.toString(), p.preferredRole || '');
+    });
+
+    // Query students in eligible departments (plus any students who already responded)
+    const respondedIds = Array.from(
+      new Set([...willingnessMap.keys(), ...registeredSet])
+    );
+
+    const studentQuery = {
+      $or: [
+        { department: { $in: baseDepartments } },
+        ...(respondedIds.length > 0 ? [{ _id: { $in: respondedIds } }] : []),
+      ],
+    };
+
+    if (batch && batch !== 'ALL') {
+      studentQuery.batch = batch;
+    }
+
+    const students = await Student.find(studentQuery)
+      .select(
+        'name rollNumber department batch cgpa currentArrears historyOfArrears tenthPercentage twelfthPercentage email phone careerPreference status'
+      )
+      .sort({ department: 1, rollNumber: 1 });
+
+    // Combine student data with willingness & eligibility
+    const allCombined = students.map((student) => {
+      const sid = student._id.toString();
+      const eligibility = evaluateStudentEligibility(student, drive);
+      const explicitWillingness = willingnessMap.get(sid);
+      const isRegistered = registeredSet.has(sid);
+
+      let willingnessStatus = 'pending';
+      let reason = '';
+      let preferredRole = rolePrefMap.get(sid) || '';
+      let declarationAccepted = false;
+      let submittedAt = null;
+      let updatedAt = null;
+
+      if (explicitWillingness) {
+        willingnessStatus = explicitWillingness.status;
+        reason = explicitWillingness.reason || '';
+        preferredRole = explicitWillingness.preferredRole || preferredRole;
+        declarationAccepted = Boolean(explicitWillingness.declarationAccepted);
+        submittedAt = explicitWillingness.submittedAt || null;
+        updatedAt = explicitWillingness.updatedAt || null;
+      } else if (isRegistered) {
+        willingnessStatus = 'willing';
+        reason = 'Registered via Student Portal';
+        declarationAccepted = true;
+        submittedAt = drive.updatedAt || drive.createdAt;
+        updatedAt = drive.updatedAt || drive.createdAt;
+      }
+
+      return {
+        _id: student._id,
+        name: student.name,
+        rollNumber: student.rollNumber,
+        department: student.department,
+        batch: student.batch,
+        cgpa: student.cgpa || 0,
+        currentArrears: student.currentArrears || 0,
+        historyOfArrears: student.historyOfArrears || 0,
+        tenthPercentage: student.tenthPercentage || 0,
+        twelfthPercentage: student.twelfthPercentage || 0,
+        email: student.email,
+        phone: student.phone || '',
+        careerPreference: student.careerPreference || 'Placement',
+        placementStatus: student.status || 'not_placed',
+        isEligible: eligibility.eligible,
+        ineligibleReasons: eligibility.reasons,
+        isRegistered,
+        willingnessStatus,
+        reason,
+        preferredRole,
+        declarationAccepted,
+        submittedAt,
+        updatedAt,
+      };
+    });
+
+    // Compute department-wise summary across all eligible/represented departments for the selected batch
+    const deptBuckets = new Map();
+    baseDepartments.forEach((dept) => {
+      deptBuckets.set(dept, {
+        department: dept,
+        totalStudents: 0,
+        eligibleCount: 0,
+        willingCount: 0,
+        notWillingCount: 0,
+        pendingCount: 0,
+      });
+    });
+
+    const summarySource = eligibleOnly === 'true'
+      ? allCombined.filter((r) => r.isEligible)
+      : allCombined;
+
+    summarySource.forEach((rec) => {
+      if (!deptBuckets.has(rec.department)) {
+        deptBuckets.set(rec.department, {
+          department: rec.department,
+          totalStudents: 0,
+          eligibleCount: 0,
+          willingCount: 0,
+          notWillingCount: 0,
+          pendingCount: 0,
+        });
+      }
+      const bucket = deptBuckets.get(rec.department);
+      bucket.totalStudents += 1;
+      if (rec.isEligible) bucket.eligibleCount += 1;
+      if (rec.willingnessStatus === 'willing') bucket.willingCount += 1;
+      else if (rec.willingnessStatus === 'not_willing') bucket.notWillingCount += 1;
+      else bucket.pendingCount += 1;
+    });
+
+    const deptSummary = Array.from(deptBuckets.values()).map((b) => {
+      const responded = b.willingCount + b.notWillingCount;
+      return {
+        ...b,
+        respondedCount: responded,
+        responseRate: b.totalStudents > 0 ? Math.round((responded / b.totalStudents) * 100) : 0,
+      };
+    });
+
+    // Filter records according to query params
+    let filtered = allCombined;
+    if (department && department !== 'ALL') {
+      filtered = filtered.filter((r) => r.department === department);
+    }
+    if (eligibleOnly === 'true') {
+      filtered = filtered.filter((r) => r.isEligible);
+    }
+    if (status && status !== 'ALL') {
+      filtered = filtered.filter((r) => r.willingnessStatus === status);
+    }
+    if (search && search.trim()) {
+      const q = search.trim().toLowerCase();
+      filtered = filtered.filter(
+        (r) =>
+          r.name?.toLowerCase().includes(q) ||
+          r.rollNumber?.toLowerCase().includes(q) ||
+          r.email?.toLowerCase().includes(q) ||
+          r.reason?.toLowerCase().includes(q)
+      );
+    }
+
+    const stats = {
+      totalStudents: filtered.length,
+      eligibleCount: filtered.filter((r) => r.isEligible).length,
+      willingCount: filtered.filter((r) => r.willingnessStatus === 'willing').length,
+      notWillingCount: filtered.filter((r) => r.willingnessStatus === 'not_willing').length,
+      pendingCount: filtered.filter((r) => r.willingnessStatus === 'pending').length,
+    };
+
+    res.json({
+      drive: {
+        _id: drive._id,
+        companyName: drive.companyName,
+        title: drive.title,
+        role: drive.role,
+        roles: drive.roles || [],
+        package: drive.package,
+        jobLocation: drive.jobLocation,
+        driveDate: drive.driveDate,
+        registrationDeadline: drive.registrationDeadline,
+        status: drive.status,
+        visitNumber: drive.visitNumber || 1,
+        minCgpa: drive.minCgpa,
+        maxCurrentArrears: drive.maxCurrentArrears,
+        minTenthMarks: drive.minTenthMarks,
+        minTwelfthMarks: drive.minTwelfthMarks,
+        eligibleDepartments: baseDepartments,
+        eligibleBatches: drive.eligibleBatches || [],
+      },
+      stats,
+      deptSummary,
+      records: filtered,
     });
   } catch (error) {
     next(error);

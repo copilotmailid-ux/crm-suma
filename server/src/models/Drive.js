@@ -213,6 +213,42 @@ const driveSchema = new mongoose.Schema(
         offerLetterUploadedAt: { type: Date },
       },
     ],
+    willingnessResponses: [
+      {
+        studentId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: 'Student',
+          required: true,
+        },
+        status: {
+          type: String,
+          enum: ['willing', 'not_willing'],
+          required: true,
+        },
+        reason: {
+          type: String,
+          trim: true,
+          default: '',
+        },
+        preferredRole: {
+          type: String,
+          trim: true,
+          default: '',
+        },
+        declarationAccepted: {
+          type: Boolean,
+          default: true,
+        },
+        submittedAt: {
+          type: Date,
+          default: Date.now,
+        },
+        updatedAt: {
+          type: Date,
+          default: Date.now,
+        },
+      },
+    ],
   },
   { timestamps: true }
 );

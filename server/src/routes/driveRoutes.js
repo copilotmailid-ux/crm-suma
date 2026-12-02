@@ -20,6 +20,8 @@ const {
   getEmailConfig,
   saveEmailConfig,
   uploadDriveOfferLetter,
+  submitDriveWillingness,
+  getDriveWillingnessReport,
 } = require('../controllers/driveController');
 const authMiddleware = require('../middleware/authMiddleware');
 const studentAuthMiddleware = require('../middleware/studentAuthMiddleware');
@@ -50,7 +52,9 @@ router.post('/:id/revert-placed', authMiddleware, revertPlacedCandidates);
 router.post('/:id/resend-offer-email', authMiddleware, resendOfferEmail);
 router.post('/:id/offer-letter', authMiddleware, uploadDriveOfferLetter);
 
-// Student registration/application
+// Student registration/application & willingness
 router.post('/:id/apply', studentAuthMiddleware, applyForDrive);
+router.post('/:id/willingness', studentAuthMiddleware, submitDriveWillingness);
+router.get('/:id/willingness', authMiddleware, getDriveWillingnessReport);
 
 module.exports = router;
