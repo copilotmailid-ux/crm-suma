@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getDrives, applyForDrive } from '../api/driveApi';
 import { getEvents, registerForEvent, unregisterFromEvent } from '../api/eventApi';
+import { computeEventStatus } from '../utils/eventUtils';
 import {
   HiOutlineBriefcase,
   HiOutlineUser,
@@ -170,7 +171,12 @@ const StudentPortalPage = () => {
     setLoadingEvents(true);
     try {
       const res = await getEvents();
-      setEvents(res.data || []);
+      const now = new Date();
+      const processed = (res.data || []).map((e) => {
+        const dynamicStatus = computeEventStatus(e, now);
+        return dynamicStatus !== e.status ? { ...e, status: dynamicStatus } : e;
+      });
+      setEvents(processed);
     } catch {
       toast.error('Failed to load training events');
     } finally {
@@ -1138,21 +1144,22 @@ const StudentPortalPage = () => {
                               </span>
 
                               <div>
-                                {isEnrolled ? (
-                                  <span className="badge badge-success" style={{ fontSize: '0.72rem' }}>
-                                    ✓ Enrolled
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="btn btn-primary"
-                                    style={{ padding: '3px 10px', fontSize: '0.74rem' }}
-                                    disabled={registeringEventId === evt._id}
-                                    onClick={() => handleRegisterEvent(evt._id, evt.title)}
-                                  >
-                                    {registeringEventId === evt._id ? 'Enrolling...' : 'Register'}
-                                  </button>
-                                )}
+                                <span
+                                  style={{
+                                    background: '#ecfdf5',
+                                    color: '#15803d',
+                                    border: '1px solid #bbf7d0',
+                                    fontWeight: 700,
+                                    padding: '3px 9px',
+                                    borderRadius: '6px',
+                                    fontSize: '0.72rem',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                  }}
+                                >
+                                  🔔 Assigned by Admin
+                                </span>
                               </div>
                             </div>
                           </div>
@@ -1343,7 +1350,7 @@ const StudentPortalPage = () => {
                       Upskill with Corporate Trainers & Industry Experts
                     </h3>
                     <p className="promo-subtitle">
-                      {upcomingEventsCount} technical workshops, mock interviews, and training bootcamps are open for student registration. View expert profiles and reserve your seat.
+                      {upcomingEventsCount} technical workshops, mock interviews, and training programs have been assigned to your department by the Placement Cell. View session schedules and details.
                     </p>
                   </div>
                   <button
@@ -1537,7 +1544,7 @@ const StudentPortalPage = () => {
                     Training Programs & Placement Events
                   </h3>
                   <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '2px 0 0' }}>
-                    Industry expert seminars, technical workshops, aptitude bootcamps, and live mock drives
+                    Department-assigned training programs, expert seminars, and workshops. Attendance is recorded by the Placement Cell during live sessions.
                   </p>
                 </div>
 
@@ -1834,56 +1841,27 @@ const StudentPortalPage = () => {
                         <div className="student-event-footer">
                           <div>
                             <span style={{ fontSize: '0.74rem', color: '#64748b', display: 'block' }}>
-                              {isRegistered ? 'Status: Confirmed Registration' : 'Status: Open for Enrollment'}
+                              Enrollment: Assigned by Placement Cell
                             </span>
                           </div>
 
                           <div>
-                            {isRegistered ? (
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <span
-                                  style={{
-                                    background: '#dcfce7',
-                                    color: '#15803d',
-                                    border: '1px solid #86efac',
-                                    fontWeight: 700,
-                                    padding: '6px 12px',
-                                    borderRadius: '8px',
-                                    fontSize: '0.8rem',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '5px',
-                                  }}
-                                >
-                                  <HiOutlineCheckCircle /> Enrolled
-                                </span>
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  style={{ padding: '6px 10px', fontSize: '0.75rem', color: '#dc2626' }}
-                                  disabled={registeringEventId === evt._id}
-                                  onClick={() => handleUnregisterEvent(evt._id, evt.title)}
-                                  title="Cancel Enrollment"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                className="btn btn-primary"
-                                style={{ padding: '7px 16px', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                                disabled={registeringEventId === evt._id || isFull}
-                                onClick={() => handleRegisterEvent(evt._id, evt.title)}
-                              >
-                                <HiOutlineSparkles />
-                                {registeringEventId === evt._id
-                                  ? 'Registering...'
-                                  : isFull
-                                  ? 'Seats Full'
-                                  : 'Register for Training'}
-                              </button>
-                            )}
+                            <span
+                              style={{
+                                background: '#ecfdf5',
+                                color: '#15803d',
+                                border: '1px solid #a7f3d0',
+                                fontWeight: 700,
+                                padding: '6px 14px',
+                                borderRadius: '8px',
+                                fontSize: '0.8rem',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                              }}
+                            >
+                              🔔 Mandatory Program • Assigned to {student?.department || 'Your'} Dept
+                            </span>
                           </div>
                         </div>
                       </div>

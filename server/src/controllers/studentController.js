@@ -2,6 +2,7 @@ const Student = require('../models/Student');
 const Drive = require('../models/Drive');
 const Placement = require('../models/Placement');
 const Company = require('../models/Company');
+const { getCurrentFinalYearBatch, getGraduationYear } = require('../utils/batchUtils');
 
 // Helper: Synchronize placement record when student is created or edited as placed
 async function syncStudentPlacement(student, data) {
@@ -219,11 +220,20 @@ exports.deleteStudent = async (req, res, next) => {
   }
 };
 
-// @desc    Get all unique batches
+// @desc    Get all unique batches (supports ?availableOnly=true for currently enrolled batches)
 // @route   GET /api/students/batches/list
 exports.getBatches = async (req, res, next) => {
   try {
-    const batches = await Student.distinct('batch');
+    const { availableOnly } = req.query;
+    let batches = await Student.distinct('batch');
+    if (availableOnly === 'true' || availableOnly === true) {
+      const currentFinal = getCurrentFinalYearBatch();
+      const currentGradYear = getGraduationYear(currentFinal);
+      batches = batches.filter((b) => {
+        const gy = getGraduationYear(b);
+        return gy && gy >= currentGradYear;
+      });
+    }
     res.json(batches.sort());
   } catch (error) {
     next(error);

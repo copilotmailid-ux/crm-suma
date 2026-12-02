@@ -1,5 +1,7 @@
 const PlacementEvent = require('../models/PlacementEvent');
 const Student = require('../models/Student');
+const { getCurrentFinalYearBatch } = require('../utils/batchUtils');
+const { computeEventStatus } = require('../utils/eventUtils');
 
 // @desc    Get all placement events
 // @route   GET /api/events
@@ -8,22 +10,18 @@ const getEvents = async (req, res, next) => {
   try {
     const { status, department, search, eventType } = req.query;
 
-    const query = {};
-
-    if (status && status !== 'all') {
-      query.status = status;
-    }
+    const baseQuery = {};
 
     if (eventType && eventType !== 'all') {
-      query.eventType = eventType;
+      baseQuery.eventType = eventType;
     }
 
     if (department && department !== 'ALL') {
-      query.departments = { $in: [department] };
+      baseQuery.departments = { $in: [department] };
     }
 
     if (search) {
-      query.$or = [
+      baseQuery.$or = [
         { title: { $regex: search, $options: 'i' } },
         { chiefGuest: { $regex: search, $options: 'i' } },
         { venue: { $regex: search, $options: 'i' } },
@@ -31,12 +29,69 @@ const getEvents = async (req, res, next) => {
       ];
     }
 
-    const events = await PlacementEvent.find(query).sort({ eventDate: 1, createdAt: -1 });
+    const events = await PlacementEvent.find(baseQuery);
+    const now = new Date();
+
+    // Auto-update event status according to event date/time and sync with database
+    for (const ev of events) {
+      const calculatedStatus = computeEventStatus(ev, now);
+      if (calculatedStatus !== ev.status) {
+        ev.status = calculatedStatus;
+        await PlacementEvent.updateOne({ _id: ev._id }, { $set: { status: calculatedStatus } });
+      }
+    }
+
+    // Filter by status if requested
+    const filteredEvents = (status && status !== 'all')
+      ? events.filter((e) => e.status === status)
+      : events;
+
+    // Arrange in proper date-wise order:
+    // 1. Ongoing on top (earliest starting session first)
+    // 2. Upcoming next (chronological date-wise: closest upcoming date first)
+    // 3. Completed down (most recently completed date first)
+    // 4. Cancelled at the very bottom
+    const statusPriority = {
+      'Ongoing': 1,
+      'Upcoming': 2,
+      'Completed': 3,
+      'Cancelled': 4,
+    };
+
+    const sortedEvents = filteredEvents.sort((a, b) => {
+      const pA = statusPriority[a.status] || 99;
+      const pB = statusPriority[b.status] || 99;
+
+      if (pA !== pB) {
+        return pA - pB;
+      }
+
+      const dateA = new Date(a.eventDate || a.createdAt || 0).getTime();
+      const dateB = new Date(b.eventDate || b.createdAt || 0).getTime();
+
+      // Completed & Cancelled: most recently completed date first (descending)
+      if (pA >= 3) {
+        return dateB - dateA;
+      }
+
+      // Ongoing & Upcoming: earliest/nearest date first (chronological ascending)
+      return dateA - dateB;
+    });
+
+    // For Upcoming events, attendance is not started yet (all records are None / Registered)
+    sortedEvents.forEach((ev) => {
+      if (ev.status === 'Upcoming' && ev.attendance) {
+        ev.attendance.forEach((att) => {
+          att.status = 'Registered';
+          att.markedAt = null;
+        });
+      }
+    });
 
     res.json({
       success: true,
-      count: events.length,
-      data: events,
+      count: sortedEvents.length,
+      data: sortedEvents,
     });
   } catch (err) {
     next(err);
@@ -51,6 +106,22 @@ const getEventById = async (req, res, next) => {
     const event = await PlacementEvent.findById(req.params.id);
     if (!event) {
       return res.status(404).json({ success: false, message: 'Event not found' });
+    }
+
+    // Auto-update event status according to event date/time
+    const now = new Date();
+    const calculatedStatus = computeEventStatus(event, now);
+    if (calculatedStatus !== event.status) {
+      event.status = calculatedStatus;
+      await PlacementEvent.updateOne({ _id: event._id }, { $set: { status: calculatedStatus } });
+    }
+
+    // For Upcoming events, attendance is not started yet
+    if (event.status === 'Upcoming' && event.attendance) {
+      event.attendance.forEach((att) => {
+        att.status = 'Registered';
+        att.markedAt = null;
+      });
     }
 
     res.json({
@@ -103,6 +174,17 @@ const createEvent = async (req, res, next) => {
       ? Math.max(1, Math.round((parsedEndDate - parsedEventDate) / (1000 * 60 * 60 * 24)) + 1)
       : (durationDays ? Number(durationDays) : 1);
 
+    const initialStatus = status === 'Cancelled'
+      ? 'Cancelled'
+      : computeEventStatus({
+          eventDate: parsedEventDate,
+          endDate: parsedEndDate,
+          isMultiDay: computedIsMultiDay,
+          startTime: startTime || '10:00 AM',
+          endTime: endTime || '01:00 PM',
+          status,
+        }, new Date());
+
     const newEvent = new PlacementEvent({
       title,
       chiefGuest,
@@ -124,30 +206,28 @@ const createEvent = async (req, res, next) => {
       endTime: endTime || '01:00 PM',
       venue,
       departments: departments && departments.length ? departments : ['CSE', 'IT', 'AIDS', 'AIML', 'ECE', 'EEE', 'ME', 'CE'],
-      eligibleBatches: eligibleBatches && eligibleBatches.length ? eligibleBatches : ['2022-2026', '2023-2027'],
+      eligibleBatches: eligibleBatches && eligibleBatches.length ? eligibleBatches : [getCurrentFinalYearBatch()],
       eventType: eventType || 'Training',
-      status: status || 'Upcoming',
+      status: initialStatus,
       description: description || '',
       maxParticipants: maxParticipants ? Number(maxParticipants) : 200,
     });
 
-    // Optionally auto-populate registered attendance roster with students from selected departments
-    if (autoRegisterEligible) {
-      const eligibleStudents = await Student.find({
-        department: { $in: newEvent.departments },
-        batch: { $in: newEvent.eligibleBatches },
-      }).limit(newEvent.maxParticipants || 150);
+    // Automatically assign students from the selected departments & batches (sorted department & roll number wise)
+    const eligibleStudents = await Student.find({
+      department: { $in: newEvent.departments },
+      batch: { $in: newEvent.eligibleBatches },
+    }).sort({ department: 1, rollNumber: 1 });
 
-      newEvent.attendance = eligibleStudents.map((s) => ({
-        studentId: s._id,
-        studentName: s.name,
-        rollNumber: s.rollNumber,
-        department: s.department,
-        batch: s.batch,
-        status: 'Registered',
-        markedAt: null,
-      }));
-    }
+    newEvent.attendance = eligibleStudents.map((s) => ({
+      studentId: s._id,
+      studentName: s.name,
+      rollNumber: s.rollNumber,
+      department: s.department,
+      batch: s.batch,
+      status: 'Registered',
+      markedAt: null,
+    }));
 
     await newEvent.save();
 
@@ -226,12 +306,49 @@ const updateEvent = async (req, res, next) => {
     if (startTime !== undefined) event.startTime = startTime;
     if (endTime !== undefined) event.endTime = endTime;
     if (venue !== undefined) event.venue = venue;
-    if (departments !== undefined) event.departments = departments;
-    if (eligibleBatches !== undefined) event.eligibleBatches = eligibleBatches;
     if (eventType !== undefined) event.eventType = eventType;
-    if (status !== undefined) event.status = status;
+    if (status === 'Cancelled') {
+      event.status = 'Cancelled';
+    } else {
+      event.status = computeEventStatus(event, new Date());
+    }
+
+    // If status is set to Upcoming, reset all attendance to Registered/None
+    if (event.status === 'Upcoming' && event.attendance) {
+      event.attendance.forEach((att) => {
+        att.status = 'Registered';
+        att.markedAt = null;
+      });
+    }
     if (description !== undefined) event.description = description;
     if (maxParticipants !== undefined) event.maxParticipants = Number(maxParticipants);
+
+    // Sync department and batch assignments
+    if (departments !== undefined || eligibleBatches !== undefined) {
+      if (departments !== undefined) event.departments = departments;
+      if (eligibleBatches !== undefined) event.eligibleBatches = eligibleBatches;
+
+      const eligibleStudents = await Student.find({
+        department: { $in: event.departments },
+        batch: { $in: event.eligibleBatches },
+      }).sort({ department: 1, rollNumber: 1 });
+
+      const existingRolls = new Set((event.attendance || []).map((a) => (a.rollNumber ? a.rollNumber.toUpperCase() : '')));
+      for (const s of eligibleStudents) {
+        if (!existingRolls.has(s.rollNumber.toUpperCase())) {
+          event.attendance.push({
+            studentId: s._id,
+            studentName: s.name,
+            rollNumber: s.rollNumber.toUpperCase(),
+            department: s.department.toUpperCase(),
+            batch: s.batch,
+            status: 'Registered',
+            markedAt: null,
+          });
+          existingRolls.add(s.rollNumber.toUpperCase());
+        }
+      }
+    }
 
     await event.save();
 
@@ -315,7 +432,7 @@ const addStudentToAttendance = async (req, res, next) => {
 // @access  Private (Admin)
 const updateAttendanceStatus = async (req, res, next) => {
   try {
-    const { status, remarks } = req.body;
+    const { status, remarks, date } = req.body;
     const { id, recordId } = req.params;
 
     const event = await PlacementEvent.findById(id);
@@ -323,17 +440,73 @@ const updateAttendanceStatus = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Event not found' });
     }
 
+    // Auto-update event status according to event date/time before checking attendance permission
+    const now = new Date();
+    const calculatedStatus = computeEventStatus(event, now);
+    if (calculatedStatus !== event.status) {
+      event.status = calculatedStatus;
+      await PlacementEvent.updateOne({ _id: event._id }, { $set: { status: calculatedStatus } });
+    }
+
+    // Only Ongoing and Completed events can have attendance edited
+    if (event.status === 'Upcoming') {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot record attendance for an upcoming event. Attendance marking opens only when the event is Ongoing or Completed.',
+      });
+    }
+
     const record = event.attendance.id(recordId);
     if (!record) {
       return res.status(404).json({ success: false, message: 'Attendance record not found' });
     }
 
-    if (status) {
-      record.status = status;
-      record.markedAt = status === 'Present' ? new Date() : record.markedAt;
-    }
-    if (remarks !== undefined) {
-      record.remarks = remarks;
+    if (date) {
+      // Attendance can only be recorded on the day of the session or after
+      const todayStr = now.toISOString().split('T')[0];
+      if (date > todayStr) {
+        return res.status(400).json({
+          success: false,
+          message: `Cannot record attendance for a future date (${date}). Attendance can only be entered on or after the scheduled session date.`,
+        });
+      }
+
+      // Date-wise attendance entry
+      if (!record.dailyAttendance) record.dailyAttendance = [];
+      const existingIdx = record.dailyAttendance.findIndex((d) => d.date === date);
+      if (existingIdx >= 0) {
+        if (status) {
+          record.dailyAttendance[existingIdx].status = status;
+          record.dailyAttendance[existingIdx].markedAt = status === 'Present' ? now : record.dailyAttendance[existingIdx].markedAt;
+        }
+        if (remarks !== undefined) record.dailyAttendance[existingIdx].remarks = remarks;
+      } else {
+        record.dailyAttendance.push({
+          date,
+          status: status || 'Present',
+          markedAt: status === 'Present' ? now : null,
+          remarks: remarks || '',
+        });
+      }
+
+      // Update student's overall record status based on conducted days
+      const leaveSet = new Set(event.leaveDates || []);
+      const conductedDays = record.dailyAttendance.filter((d) => !leaveSet.has(d.date));
+      const presentCount = conductedDays.filter((d) => d.status === 'Present').length;
+      if (presentCount > 0) {
+        record.status = 'Present';
+        record.markedAt = now;
+      } else if (conductedDays.some((d) => d.status === 'Absent')) {
+        record.status = 'Absent';
+      }
+    } else {
+      if (status) {
+        record.status = status;
+        record.markedAt = status === 'Present' ? now : record.markedAt;
+      }
+      if (remarks !== undefined) {
+        record.remarks = remarks;
+      }
     }
 
     await event.save();
@@ -353,19 +526,70 @@ const updateAttendanceStatus = async (req, res, next) => {
 // @access  Private (Admin)
 const bulkUpdateAttendance = async (req, res, next) => {
   try {
-    const { action, status, department } = req.body; // action: 'mark_all', status: 'Present'|'Absent'
+    const { action, status, department, date } = req.body; // action: 'mark_all', status: 'Present'|'Absent'
     const event = await PlacementEvent.findById(req.params.id);
     if (!event) {
       return res.status(404).json({ success: false, message: 'Event not found' });
     }
 
-    const targetStatus = status || 'Present';
+    // Auto-update event status according to event date/time before checking attendance permission
     const now = new Date();
+    const calculatedStatus = computeEventStatus(event, now);
+    if (calculatedStatus !== event.status) {
+      event.status = calculatedStatus;
+      await PlacementEvent.updateOne({ _id: event._id }, { $set: { status: calculatedStatus } });
+    }
+
+    // Only Ongoing and Completed events can have attendance edited
+    if (event.status === 'Upcoming') {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot record attendance for an upcoming event. Attendance marking opens only when the event is Ongoing or Completed.',
+      });
+    }
+
+    if (date) {
+      const todayStr = now.toISOString().split('T')[0];
+      if (date > todayStr) {
+        return res.status(400).json({
+          success: false,
+          message: `Cannot record attendance for a future date (${date}). Attendance can only be entered on or after the scheduled session date.`,
+        });
+      }
+    }
+
+    const targetStatus = status || 'Present';
+    const leaveSet = new Set(event.leaveDates || []);
 
     event.attendance.forEach((rec) => {
       if (!department || department === 'ALL' || rec.department === department) {
-        rec.status = targetStatus;
-        if (targetStatus === 'Present') rec.markedAt = now;
+        if (date) {
+          if (!rec.dailyAttendance) rec.dailyAttendance = [];
+          const existingIdx = rec.dailyAttendance.findIndex((d) => d.date === date);
+          if (existingIdx >= 0) {
+            rec.dailyAttendance[existingIdx].status = targetStatus;
+            if (targetStatus === 'Present') rec.dailyAttendance[existingIdx].markedAt = now;
+          } else {
+            rec.dailyAttendance.push({
+              date,
+              status: targetStatus,
+              markedAt: targetStatus === 'Present' ? now : null,
+              remarks: '',
+            });
+          }
+
+          const conductedDays = rec.dailyAttendance.filter((d) => !leaveSet.has(d.date));
+          const presentCount = conductedDays.filter((d) => d.status === 'Present').length;
+          if (presentCount > 0) {
+            rec.status = 'Present';
+            rec.markedAt = now;
+          } else if (targetStatus === 'Absent') {
+            rec.status = 'Absent';
+          }
+        } else {
+          rec.status = targetStatus;
+          if (targetStatus === 'Present') rec.markedAt = now;
+        }
       }
     });
 
@@ -373,7 +597,42 @@ const bulkUpdateAttendance = async (req, res, next) => {
 
     res.json({
       success: true,
-      message: `Updated attendance to ${targetStatus} for ${department ? department : 'all'} students`,
+      message: `Updated attendance to ${targetStatus} for ${department ? department : 'all'} students${date ? ` on ${date}` : ''}`,
+      data: event,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Toggle or update leave / non-conducted dates for multi-day training
+// @route   PATCH /api/events/:id/leave-dates
+// @access  Private (Admin)
+const updateLeaveDates = async (req, res, next) => {
+  try {
+    const { date, isLeave, leaveDates } = req.body;
+    const event = await PlacementEvent.findById(req.params.id);
+    if (!event) {
+      return res.status(404).json({ success: false, message: 'Event not found' });
+    }
+
+    if (Array.isArray(leaveDates)) {
+      event.leaveDates = leaveDates;
+    } else if (date) {
+      const set = new Set(event.leaveDates || []);
+      if (isLeave) {
+        set.add(date);
+      } else {
+        set.delete(date);
+      }
+      event.leaveDates = Array.from(set);
+    }
+
+    await event.save();
+
+    res.json({
+      success: true,
+      message: 'Leave dates updated successfully',
       data: event,
     });
   } catch (err) {
@@ -405,7 +664,9 @@ const autoRegisterStudents = async (req, res, next) => {
       filter.batch = { $in: event.eligibleBatches };
     }
 
-    const students = await Student.find(filter).limit(Number(count) || 100);
+    const students = await Student.find(filter)
+      .sort({ department: 1, rollNumber: 1 })
+      .limit(Number(count) || 100);
 
     const existingRolls = new Set(event.attendance.map((a) => a.rollNumber.toUpperCase()));
     let addedCount = 0;
@@ -463,111 +724,24 @@ const removeStudentFromAttendance = async (req, res, next) => {
   }
 };
 
-// @desc    Register current student for an event/training
+// @desc    Register current student for an event/training (Disabled - Assigned by Admin)
 // @route   POST /api/events/:id/register
 // @access  Private (Student)
 const registerForEvent = async (req, res, next) => {
-  try {
-    const student = req.student || req.user;
-    if (!student) {
-      return res.status(401).json({ success: false, message: 'Please log in as a student to register' });
-    }
-
-    const event = await PlacementEvent.findById(req.params.id);
-    if (!event) {
-      return res.status(404).json({ success: false, message: 'Event not found' });
-    }
-
-    if (event.status === 'Cancelled') {
-      return res.status(400).json({ success: false, message: 'This event has been cancelled' });
-    }
-
-    if (event.registrationDeadline && new Date() > new Date(event.registrationDeadline)) {
-      return res.status(400).json({ success: false, message: 'Registration deadline for this training has passed' });
-    }
-
-    const existingIndex = event.attendance.findIndex(
-      (a) =>
-        (a.studentId && a.studentId.toString() === student._id.toString()) ||
-        a.rollNumber.toUpperCase() === student.rollNumber.toUpperCase()
-    );
-
-    if (existingIndex !== -1) {
-      return res.status(400).json({
-        success: false,
-        message: 'You are already registered for this event',
-        data: event,
-      });
-    }
-
-    if (event.maxParticipants && event.attendance.length >= event.maxParticipants) {
-      return res.status(400).json({
-        success: false,
-        message: 'Registration full. Maximum participants reached.',
-      });
-    }
-
-    event.attendance.push({
-      studentId: student._id,
-      studentName: student.name,
-      rollNumber: student.rollNumber.toUpperCase(),
-      department: (student.department || 'CSE').toUpperCase(),
-      batch: student.batch || '2022-2026',
-      status: 'Registered',
-      markedAt: null,
-      remarks: 'Self-registered via Student Portal',
-    });
-
-    await event.save();
-
-    res.json({
-      success: true,
-      message: `Successfully registered for ${event.title}`,
-      data: event,
-    });
-  } catch (err) {
-    next(err);
-  }
+  return res.status(403).json({
+    success: false,
+    message: 'Student self-registration is disabled. Students are officially assigned to training programs by Admin based on department and batch.',
+  });
 };
 
-// @desc    Unregister current student from an event/training
+// @desc    Unregister current student from an event/training (Disabled)
 // @route   DELETE /api/events/:id/register
 // @access  Private (Student)
 const unregisterFromEvent = async (req, res, next) => {
-  try {
-    const student = req.student || req.user;
-    if (!student) {
-      return res.status(401).json({ success: false, message: 'Please log in as a student' });
-    }
-
-    const event = await PlacementEvent.findById(req.params.id);
-    if (!event) {
-      return res.status(404).json({ success: false, message: 'Event not found' });
-    }
-
-    const initialLen = event.attendance.length;
-    event.attendance = event.attendance.filter(
-      (a) =>
-        !(
-          (a.studentId && a.studentId.toString() === student._id.toString()) ||
-          a.rollNumber.toUpperCase() === student.rollNumber.toUpperCase()
-        )
-    );
-
-    if (event.attendance.length === initialLen) {
-      return res.status(400).json({ success: false, message: 'You are not registered for this event' });
-    }
-
-    await event.save();
-
-    res.json({
-      success: true,
-      message: `Successfully unregistered from ${event.title}`,
-      data: event,
-    });
-  } catch (err) {
-    next(err);
-  }
+  return res.status(403).json({
+    success: false,
+    message: 'Students cannot unregister from mandatory training programs assigned to their department by the Placement Cell.',
+  });
 };
 
 module.exports = {
@@ -581,6 +755,7 @@ module.exports = {
   bulkUpdateAttendance,
   autoRegisterStudents,
   removeStudentFromAttendance,
+  updateLeaveDates,
   registerForEvent,
   unregisterFromEvent,
 };

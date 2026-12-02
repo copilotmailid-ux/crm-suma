@@ -11,6 +11,7 @@ const {
   bulkUpdateAttendance,
   autoRegisterStudents,
   removeStudentFromAttendance,
+  updateLeaveDates,
   registerForEvent,
   unregisterFromEvent,
 } = require('../controllers/eventController');
@@ -39,6 +40,9 @@ router.route('/:id/attendance/bulk')
 
 router.route('/:id/auto-register')
   .post(autoRegisterStudents);
+
+router.route('/:id/leave-dates')
+  .patch(updateLeaveDates);
 
 router.route('/:id/attendance/:recordId')
   .patch(updateAttendanceStatus)

@@ -1,5 +1,29 @@
 const mongoose = require('mongoose');
 
+const dailyAttendanceItemSchema = new mongoose.Schema(
+  {
+    date: {
+      type: String, // 'YYYY-MM-DD'
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ['Present', 'Absent', 'Registered'],
+      default: 'Registered',
+    },
+    markedAt: {
+      type: Date,
+      default: null,
+    },
+    remarks: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+  },
+  { _id: false }
+);
+
 const attendanceRecordSchema = new mongoose.Schema(
   {
     studentId: {
@@ -42,6 +66,10 @@ const attendanceRecordSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
+    },
+    dailyAttendance: {
+      type: [dailyAttendanceItemSchema],
+      default: [],
     },
   },
   { _id: true }
@@ -150,20 +178,7 @@ const eventSchema = new mongoose.Schema(
     },
     eventType: {
       type: String,
-      enum: [
-        'Training',
-        'Technical Training',
-        'Aptitude Training',
-        'Soft Skills Training',
-        'Workshop',
-        'Guest Lecture',
-        'Bootcamp',
-        'Seminar',
-        'Mock Interview Drive',
-        'Hackathon',
-        'Webinar',
-        'Orientation',
-      ],
+      trim: true,
       default: 'Training',
     },
     status: {
@@ -180,6 +195,10 @@ const eventSchema = new mongoose.Schema(
       type: Number,
       default: 200,
       min: 1,
+    },
+    leaveDates: {
+      type: [String],
+      default: [],
     },
     attendance: [attendanceRecordSchema],
     createdBy: {
@@ -200,14 +219,17 @@ eventSchema.virtual('totalRegistered').get(function () {
 });
 
 eventSchema.virtual('totalPresent').get(function () {
+  if (this.status === 'Upcoming') return 0;
   return this.attendance ? this.attendance.filter((a) => a.status === 'Present').length : 0;
 });
 
 eventSchema.virtual('totalAbsent').get(function () {
+  if (this.status === 'Upcoming') return 0;
   return this.attendance ? this.attendance.filter((a) => a.status === 'Absent').length : 0;
 });
 
 eventSchema.virtual('attendancePercentage').get(function () {
+  if (this.status === 'Upcoming') return 0;
   if (!this.attendance || this.attendance.length === 0) return 0;
   const present = this.attendance.filter((a) => a.status === 'Present').length;
   return Math.round((present / this.attendance.length) * 100);

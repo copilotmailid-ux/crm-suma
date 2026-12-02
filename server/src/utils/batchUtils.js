@@ -79,9 +79,49 @@ function getBatchType(batch, date = new Date()) {
   return 'junior';
 }
 
+/**
+ * Filters an array of batch strings to only currently enrolled/available batches.
+ * A batch is currently enrolled if its graduation year >= current final-year graduation year.
+ * (e.g. In 2026-2027: 2023-2027 IV Yr, 2024-2028 III Yr).
+ *
+ * @param {string[]} batches
+ * @param {Date} [date=new Date()]
+ * @returns {string[]}
+ */
+function filterAvailableBatches(batches, date = new Date()) {
+  const currentFinal = getCurrentFinalYearBatch(date);
+  const currentGradYear = getGraduationYear(currentFinal);
+  return (batches || []).filter((b) => {
+    const gy = getGraduationYear(b);
+    return gy && gy >= currentGradYear;
+  });
+}
+
+/**
+ * Returns a friendly label for an available batch (e.g. '2023-2027 (Final Yr)', '2024-2028 (III Yr)').
+ *
+ * @param {string} batch
+ * @param {Date} [date=new Date()]
+ * @returns {string}
+ */
+function getBatchLabel(batch, date = new Date()) {
+  const currentFinal = getCurrentFinalYearBatch(date);
+  const currentGradYear = getGraduationYear(currentFinal);
+  const studentGradYear = getGraduationYear(batch);
+
+  if (batch === currentFinal) return `${batch} (Final Yr)`;
+  if (studentGradYear === currentGradYear + 1) return `${batch} (III Yr)`;
+  if (studentGradYear === currentGradYear + 2) return `${batch} (II Yr)`;
+  if (studentGradYear === currentGradYear + 3) return `${batch} (I Yr)`;
+  if (studentGradYear && studentGradYear < currentGradYear) return `${batch} (Alumni)`;
+  return batch;
+}
+
 module.exports = {
   getCurrentFinalYearBatch,
   getGraduationYear,
   isBatchEligibleForPlacement,
   getBatchType,
+  filterAvailableBatches,
+  getBatchLabel,
 };

@@ -50,6 +50,11 @@ export const removeStudentFromAttendance = async (id, recordId) => {
   return response.data;
 };
 
+export const updateLeaveDates = async (id, data) => {
+  const response = await api.patch(`/events/${id}/leave-dates`, data);
+  return response.data;
+};
+
 export const registerForEvent = async (id) => {
   const response = await api.post(`/events/${id}/register`);
   return response.data;
