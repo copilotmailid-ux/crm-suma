@@ -53,6 +53,7 @@ const ensureSeeded = async () => {
     await TimeTableSlot.insertMany(slotsToInsert);
   }
 };
+exports.ensureSeeded = ensureSeeded;
 
 // @desc    Get all faculty members
 // @route   GET /api/faculty

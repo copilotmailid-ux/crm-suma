@@ -15,7 +15,7 @@ const facultySchema = new mongoose.Schema(
     department: {
       type: String,
       required: [true, 'Department is required'],
-      enum: ['CSE', 'ECE', 'EEE', 'MECH', 'CE', 'IT', 'AIDS', 'AIML', 'S&H', 'Placement', 'Other'],
+      enum: ['CSE', 'ECE', 'EEE', 'ME', 'MECH', 'CE', 'IT', 'AIDS', 'AIML', 'S&H', 'Placement', 'Other'],
       default: 'Placement',
     },
     designation: {

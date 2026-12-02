@@ -41,7 +41,7 @@ import '../styles/facultyTimetable.css';
 
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const PERIODS = [1, 2, 3, 4, 5, 6, 7];
-const DEPARTMENTS = ['ALL', 'CSE', 'IT', 'AIDS', 'ECE', 'EEE', 'MECH', 'CE', 'Placement'];
+const DEPARTMENTS = ['ALL', 'CSE', 'IT', 'AIDS', 'AIML', 'ECE', 'EEE', 'ME', 'MECH', 'CE', 'Placement'];
 
 const YEAR_OPTIONS = [
   { id: 'ALL', label: 'All Years (I, II, III & IV)', short: 'All Years' },

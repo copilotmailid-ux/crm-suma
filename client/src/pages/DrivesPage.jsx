@@ -138,6 +138,7 @@ const DrivesPage = () => {
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState(null);
   const [form, setForm] = useState(emptyDriveForm);
+  const [submitting, setSubmitting] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
   const [viewDrive, setViewDrive] = useState(null);
   const [companySearch, setCompanySearch] = useState('');
@@ -344,17 +345,42 @@ const DrivesPage = () => {
     };
 
     try {
+      setSubmitting(true);
       if (editId) {
         await updateDrive(editId, payload);
         toast.success('Placement drive requirements updated! (Visible to students)');
       } else {
-        await createDrive(payload);
-        toast.success(`Placement drive entered for Visit ${payload.visitNumber}! (Now live on student side)`);
+        const res = await createDrive(payload);
+        const notify = res.data?.emailNotification;
+        if (notify) {
+          if (!notify.configured) {
+            toast.success(
+              `Drive published for Visit ${payload.visitNumber}! (Configure EmailJS or Gmail in server/.env to auto-email ${notify.totalStaffMatched} dept DPC(s) & ${notify.totalStudentsMatched} students.)`
+            );
+          } else {
+            const studentMsg = notify.queuedInBackground
+              ? `sending to ${notify.totalStudentsMatched} students in background`
+              : `${notify.studentsNotified}/${notify.totalStudentsMatched} students notified`;
+            toast.success(
+              `Drive published! Emailed ${notify.staffNotified}/${notify.totalStaffMatched} dept DPC(s) & ${studentMsg}.`
+            );
+            if (Array.isArray(notify.missingEmailDepts) && notify.missingEmailDepts.length > 0) {
+              toast(
+                `No active DPC configured under Department DPCs for: ${notify.missingEmailDepts.join(', ')}`,
+                { icon: '⚠️' }
+              );
+            }
+          }
+        } else {
+          toast.success(`Placement drive entered for Visit ${payload.visitNumber}! (Now live on student side)`);
+        }
       }
       setShowModal(false);
       fetchDrives();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Operation failed');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -988,6 +1014,21 @@ const DrivesPage = () => {
                       );
                     })}
                   </div>
+                  {!editId && (
+                    <div
+                      style={{
+                        marginTop: '8px',
+                        fontSize: '0.74rem',
+                        color: '#1e40af',
+                        background: '#eff6ff',
+                        border: '1px solid #bfdbfe',
+                        borderRadius: '6px',
+                        padding: '6px 10px',
+                      }}
+                    >
+                      ✉️ Publishing automatically emails each selected department&apos;s DPC (Department Placement Coordinator) and students in those departments.
+                    </div>
+                  )}
                 </div>
 
                 {/* Dynamic Selection Process & Recruitment Rounds */}
@@ -1282,11 +1323,17 @@ const DrivesPage = () => {
               </div>
 
               <div className="form-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setShowModal(false)}>
+                <button type="button" className="btn btn-secondary" disabled={submitting} onClick={() => setShowModal(false)}>
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  {editId ? 'Save Requirements' : 'Publish Drive'}
+                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  {submitting
+                    ? editId
+                      ? 'Saving...'
+                      : 'Publishing & Mailing...'
+                    : editId
+                    ? 'Save Requirements'
+                    : 'Publish Drive'}
                 </button>
               </div>
             </form>

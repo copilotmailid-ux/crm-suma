@@ -12,12 +12,14 @@ import {
   HiOutlineCalendar,
   HiOutlineSparkles,
   HiOutlineDocumentText,
+  HiOutlineIdentification,
 } from 'react-icons/hi';
 import { useAuth } from '../../context/AuthContext';
 
 const driveNavItems = [
   { label: 'Dashboard', path: '/', icon: <HiOutlineChartBar /> },
   { label: 'Students', path: '/students', icon: <HiOutlineUserGroup /> },
+  { label: 'Department DPCs', path: '/dpc', icon: <HiOutlineIdentification /> },
   { label: 'Placement Drives', path: '/drives', icon: <HiOutlineClipboardCheck /> },
   { label: 'Willingness Forms', path: '/willingness-forms', icon: <HiOutlineDocumentText /> },
   { label: 'Companies', path: '/companies', icon: <HiOutlineOfficeBuilding /> },

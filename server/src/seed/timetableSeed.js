@@ -25,6 +25,14 @@ const DEFAULT_FACULTIES = [
     color: '#7c3aed',
   },
   {
+    name: 'Prof. R. Karthika',
+    facultyCode: 'FAC-AIML-10',
+    department: 'AIML',
+    designation: 'Assistant Professor & Placement Coordinator',
+    specialization: 'AI, Deep Learning & Python',
+    color: '#6366f1',
+  },
+  {
     name: 'Dr. P. Senthil Kumar',
     facultyCode: 'FAC-ECE-04',
     department: 'ECE',

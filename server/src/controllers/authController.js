@@ -1,9 +1,11 @@
 const jwt = require('jsonwebtoken');
 const Admin = require('../models/Admin');
+const { getJwtSecret } = require('../utils/jwtConfig');
+const { escapeRegex } = require('../utils/regexUtils');
 
 // Generate JWT
 const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET, {
+  return jwt.sign({ id }, getJwtSecret(), {
     expiresIn: process.env.JWT_EXPIRE || '7d',
   });
 };
@@ -12,18 +14,26 @@ const generateToken = (id) => {
 // @route   POST /api/auth/login
 exports.login = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
+    const { email, username, password } = req.body;
+    const rawIdentifier = email || username;
 
-    if (!email || !password) {
+    if (!rawIdentifier || !password) {
       res.status(400);
-      throw new Error('Please provide email and password');
+      throw new Error('Please provide username/email and password');
     }
 
-    const admin = await Admin.findOne({ email }).select('+password');
+    const identifier = rawIdentifier.trim();
+    let admin = await Admin.findOne({ email: identifier.toLowerCase() }).select('+password');
+
+    if (!admin) {
+      admin = await Admin.findOne({
+        name: { $regex: new RegExp(`^${escapeRegex(identifier)}$`, 'i') },
+      }).select('+password');
+    }
 
     if (!admin || !(await admin.comparePassword(password))) {
       res.status(401);
-      throw new Error('Invalid email or password');
+      throw new Error('Invalid username/email or password');
     }
 
     res.json({

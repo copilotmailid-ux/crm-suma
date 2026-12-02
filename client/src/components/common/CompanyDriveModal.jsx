@@ -31,6 +31,7 @@ import {
   addOrUpdateRound,
   resendRoundEmail,
   resendOfferEmail,
+  uploadDriveOfferLetter,
 } from '../../api/driveApi';
 import Loader from './Loader';
 import StudentDetailModal from './StudentDetailModal';
@@ -130,6 +131,19 @@ const CompanyDriveModal = ({ drive, onClose }) => {
     scheduledDate: '',
     venue: 'College Campus / Online',
     instructions: '',
+  });
+
+  // Modal: Upload & Send Offer Letter directly for a placed student
+  const [offerModal, setOfferModal] = useState({
+    isOpen: false,
+    student: null,
+    fileDataUrl: '',
+    fileName: '',
+    fileSizeStr: '',
+    externalUrl: '',
+    sendEmail: true,
+    customMessage: '',
+    uploading: false,
   });
 
   // Fetch Candidates & Rounds
@@ -471,6 +485,74 @@ const CompanyDriveModal = ({ drive, onClose }) => {
       toast.error(msg);
     } finally {
       setResendingId(null);
+    }
+  };
+
+  // Open direct Upload & Send Offer Letter modal
+  const handleOpenOfferModal = (studentObj, finalItem = null) => {
+    const roll = studentObj?.rollNumber || 'Student';
+    const existingUrl = finalItem?.offerLetterUrl || '';
+    const isExternal = /^https?:\/\//i.test(existingUrl);
+    setOfferModal({
+      isOpen: true,
+      student: studentObj,
+      fileDataUrl: '',
+      fileName: finalItem?.offerLetterName || `${driveData.companyName || 'Company'}_Offer_Letter_${roll}.pdf`,
+      fileSizeStr: '',
+      externalUrl: isExternal ? existingUrl : '',
+      sendEmail: true,
+      customMessage: '',
+      uploading: false,
+    });
+  };
+
+  const handleOfferFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('File size must be under 10 MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const sizeKb = (file.size / 1024).toFixed(1);
+      const sizeStr = file.size > 1024 * 1024 ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` : `${sizeKb} KB`;
+      setOfferModal((prev) => ({
+        ...prev,
+        fileDataUrl: reader.result,
+        fileName: file.name,
+        fileSizeStr: sizeStr,
+        externalUrl: '',
+      }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmitOfferLetter = async (e) => {
+    e.preventDefault();
+    const finalUrl = offerModal.fileDataUrl || offerModal.externalUrl?.trim();
+    if (!finalUrl) {
+      toast.error('Please select an offer letter file or paste a document URL');
+      return;
+    }
+    const sId = (offerModal.student?._id || offerModal.student)?.toString();
+    if (!sId) return;
+
+    setOfferModal((prev) => ({ ...prev, uploading: true }));
+    try {
+      const res = await uploadDriveOfferLetter(driveData._id, {
+        studentId: sId,
+        offerLetterUrl: finalUrl,
+        offerLetterName: offerModal.fileName.trim() || 'Offer_Letter.pdf',
+        sendEmail: offerModal.sendEmail,
+        customMessage: offerModal.customMessage.trim() || undefined,
+      });
+      toast.success(res.data?.message || 'Offer letter published to Student Dashboard!');
+      setOfferModal((prev) => ({ ...prev, isOpen: false, uploading: false }));
+      loadDriveDetails();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to upload & send offer letter');
+      setOfferModal((prev) => ({ ...prev, uploading: false }));
     }
   };
 
@@ -2640,7 +2722,7 @@ const CompanyDriveModal = ({ drive, onClose }) => {
                               </td>
                               <td>
                                 {item.offerLetterUrl ? (
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                     <span
                                       style={{
                                         background: '#ecfdf5',
@@ -2655,7 +2737,7 @@ const CompanyDriveModal = ({ drive, onClose }) => {
                                         gap: '4px',
                                       }}
                                     >
-                                      <HiOutlineCheckCircle /> Imported
+                                      <HiOutlineCheckCircle /> Published
                                     </span>
                                     <button
                                       type="button"
@@ -2664,9 +2746,18 @@ const CompanyDriveModal = ({ drive, onClose }) => {
                                       onClick={() =>
                                         setActiveStudentDetail({ ...s, initialTab: 'offers' })
                                       }
-                                      title="View / Download / Replace Offer Letter"
+                                      title="View or Download Offer Letter"
                                     >
                                       View ↗
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary"
+                                      style={{ padding: '2px 6px', fontSize: '0.72rem' }}
+                                      onClick={() => handleOpenOfferModal(s, item)}
+                                      title="Replace Offer Letter & Notify Student"
+                                    >
+                                      Replace
                                     </button>
                                   </div>
                                 ) : (
@@ -2674,22 +2765,20 @@ const CompanyDriveModal = ({ drive, onClose }) => {
                                     type="button"
                                     className="btn btn-secondary"
                                     style={{
-                                      padding: '3px 10px',
+                                      padding: '4px 10px',
                                       fontSize: '0.74rem',
-                                      color: '#b45309',
-                                      borderColor: '#fde68a',
-                                      background: '#fffbeb',
-                                      fontWeight: 600,
+                                      color: '#1d4ed8',
+                                      borderColor: '#bfdbfe',
+                                      background: '#eff6ff',
+                                      fontWeight: 700,
                                       display: 'inline-flex',
                                       alignItems: 'center',
-                                      gap: '4px',
+                                      gap: '5px',
                                     }}
-                                    onClick={() =>
-                                      setActiveStudentDetail({ ...s, initialTab: 'drives' })
-                                    }
-                                    title="Import Offer Letter for this student on this drive"
+                                    onClick={() => handleOpenOfferModal(s, item)}
+                                    title="Upload Offer Letter to Student Dashboard & Email Student"
                                   >
-                                    <HiOutlineUpload /> Import Offer Letter
+                                    <HiOutlineUpload /> Upload &amp; Send
                                   </button>
                                 )}
                               </td>
@@ -4015,6 +4104,163 @@ const CompanyDriveModal = ({ drive, onClose }) => {
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={addingRound}>
                   {addingRound ? 'Adding Round...' : 'Add Round'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* POPUP MODAL: UPLOAD & SEND OFFER LETTER TO STUDENT */}
+      {offerModal.isOpen && (
+        <div
+          className="form-overlay"
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            width: '100vw',
+            height: '100vh',
+            zIndex: 10060,
+            background: 'rgba(0, 0, 0, 0.75)',
+            backdropFilter: 'blur(4px)',
+            WebkitBackdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            boxSizing: 'border-box',
+          }}
+          onClick={() => !offerModal.uploading && setOfferModal((p) => ({ ...p, isOpen: false }))}
+        >
+          <div
+            className="form-modal"
+            style={{ maxWidth: '540px', width: '95%', borderRadius: '16px', overflow: 'hidden' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="form-header">
+              <h3 className="form-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <HiOutlineUpload style={{ color: '#059669' }} />
+                Upload &amp; Send Official Offer Letter
+              </h3>
+              <button
+                type="button"
+                className="form-close"
+                disabled={offerModal.uploading}
+                onClick={() => setOfferModal((p) => ({ ...p, isOpen: false }))}
+              >
+                ×
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitOfferLetter}>
+              <div className="form-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '12px 14px', fontSize: '0.84rem' }}>
+                  <div style={{ fontWeight: 800, color: '#0f172a' }}>
+                    {offerModal.student?.name} ({offerModal.student?.rollNumber})
+                  </div>
+                  <div style={{ color: '#64748b', fontSize: '0.78rem', marginTop: '2px' }}>
+                    {driveData.companyName} • {offerModal.student?.email || 'No email on file'}
+                  </div>
+                </div>
+
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontWeight: 700 }}>
+                    Upload Offer Letter File (PDF / Image / DOCX, max 10MB)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
+                    className="form-input"
+                    onChange={handleOfferFileChange}
+                  />
+                  {offerModal.fileDataUrl && (
+                    <div style={{ fontSize: '0.76rem', color: '#059669', marginTop: '4px', fontWeight: 600 }}>
+                      ✓ File ready: {offerModal.fileName} ({offerModal.fileSizeStr})
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ textAlign: 'center', fontSize: '0.76rem', color: '#94a3b8', fontWeight: 700 }}>
+                  — OR PASTE GOOGLE DRIVE / DOCUMENT LINK —
+                </div>
+
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontWeight: 700 }}>
+                    External Offer Letter URL (Optional if file uploaded)
+                  </label>
+                  <input
+                    type="url"
+                    className="form-input"
+                    placeholder="https://drive.google.com/file/d/..."
+                    value={offerModal.externalUrl}
+                    onChange={(e) =>
+                      setOfferModal((p) => ({
+                        ...p,
+                        externalUrl: e.target.value,
+                        fileDataUrl: e.target.value ? '' : p.fileDataUrl,
+                      }))
+                    }
+                  />
+                </div>
+
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontWeight: 700 }}>
+                    Document Display Name
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={offerModal.fileName}
+                    onChange={(e) => setOfferModal((p) => ({ ...p, fileName: e.target.value }))}
+                    required
+                  />
+                </div>
+
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontWeight: 700 }}>
+                    Note to Student (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    className="form-input"
+                    placeholder="e.g. Please submit a signed copy to the placement cell before Friday."
+                    value={offerModal.customMessage}
+                    onChange={(e) => setOfferModal((p) => ({ ...p, customMessage: e.target.value }))}
+                  />
+                </div>
+
+                <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '10px', padding: '10px 14px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <input
+                    type="checkbox"
+                    id="send-offer-letter-mail"
+                    checked={offerModal.sendEmail}
+                    onChange={(e) => setOfferModal((p) => ({ ...p, sendEmail: e.target.checked }))}
+                    style={{ width: '17px', height: '17px', accentColor: '#059669', cursor: 'pointer' }}
+                  />
+                  <label htmlFor="send-offer-letter-mail" style={{ margin: 0, fontSize: '0.82rem', fontWeight: 600, color: '#065f46', cursor: 'pointer' }}>
+                    ✉️ Email student that their Offer Letter is ready &amp; available on their Student Dashboard
+                  </label>
+                </div>
+              </div>
+
+              <div className="form-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={offerModal.uploading}
+                  onClick={() => setOfferModal((p) => ({ ...p, isOpen: false }))}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={offerModal.uploading}>
+                  {offerModal.uploading
+                    ? 'Uploading & Sending...'
+                    : offerModal.sendEmail
+                    ? '📤 Publish to Dashboard & Send Email'
+                    : '💾 Save to Student Dashboard'}
                 </button>
               </div>
             </form>

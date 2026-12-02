@@ -6,6 +6,7 @@ import Topbar from './Topbar';
 const pageTitles = {
   '/': 'Dashboard',
   '/students': 'Students',
+  '/dpc': 'Department Placement Coordinators (DPC)',
   '/drives': 'Company Placement Drives',
   '/willingness-forms': 'Willingness Forms',
   '/companies': 'Companies',

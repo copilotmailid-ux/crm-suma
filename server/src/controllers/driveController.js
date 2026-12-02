@@ -3,10 +3,13 @@ const Company = require('../models/Company');
 const Student = require('../models/Student');
 const Placement = require('../models/Placement');
 const Alumni = require('../models/Alumni');
-const { isBatchEligibleForPlacement } = require('../utils/batchUtils');
+const { isBatchEligibleForPlacement, getCurrentFinalYearBatch } = require('../utils/batchUtils');
 const {
+  isEmailConfigured,
   sendRoundShortlistEmail,
   sendFinalSelectionEmail,
+  sendOfferLetterEmail,
+  sendDrivePublishNotifications,
   resetTransporter,
   sendTestEmail,
 } = require('../utils/emailService');
@@ -208,7 +211,7 @@ exports.createDrive = async (req, res, next) => {
       jobLocation: jobLocation || 'Pan India / Hybrid',
       visitNumber: visitNum,
       eligibleDepartments: eligibleDepartments || ['CSE', 'IT', 'AIDS', 'AIML', 'ECE', 'EEE', 'ME', 'CE'],
-      eligibleBatches: eligibleBatches || ['2022-2026', '2021-2025'],
+      eligibleBatches: eligibleBatches || [getCurrentFinalYearBatch()],
       minCgpa: minCgpa !== undefined ? Number(minCgpa) : 6.0,
       minTenthMarks: minTenthMarks !== undefined ? Number(minTenthMarks) : 60,
       minTwelfthMarks: minTwelfthMarks !== undefined ? Number(minTwelfthMarks) : 60,
@@ -234,9 +237,23 @@ exports.createDrive = async (req, res, next) => {
       ],
     });
 
+    let emailNotification = null;
+    try {
+      emailNotification = await sendDrivePublishNotifications(drive);
+    } catch (emailErr) {
+      console.error('[createDrive] Email notification error:', emailErr.message);
+      emailNotification = {
+        configured: isEmailConfigured(),
+        error: emailErr.message,
+        staffNotified: 0,
+        studentsNotified: 0,
+      };
+    }
+
     res.status(201).json({
       message: 'Placement drive created successfully!',
       drive,
+      emailNotification,
     });
   } catch (error) {
     next(error);
@@ -1574,15 +1591,28 @@ exports.resendOfferEmail = async (req, res, next) => {
       const finalEntry = drive.finalSelectedStudents.find(
         (f) => f.studentId.toString() === student._id.toString()
       );
+      const existingOfferUrl = finalEntry?.offerLetterUrl || student.offerLetterUrl || '';
+      const existingOfferName = finalEntry?.offerLetterName || student.offerLetterName || '';
 
-      const sendRes = await sendFinalSelectionEmail({
-        student,
-        drive,
-        role: finalEntry?.role || drive.role,
-        package: finalEntry?.package || drive.package,
-        customSubject,
-        customMessage,
-      });
+      const sendRes = existingOfferUrl
+        ? await sendOfferLetterEmail({
+            student,
+            drive,
+            role: finalEntry?.role || drive.role,
+            package: finalEntry?.package || drive.package,
+            offerLetterName: existingOfferName,
+            offerLetterUrl: existingOfferUrl,
+            customSubject,
+            customMessage,
+          })
+        : await sendFinalSelectionEmail({
+            student,
+            drive,
+            role: finalEntry?.role || drive.role,
+            package: finalEntry?.package || drive.package,
+            customSubject,
+            customMessage,
+          });
 
       emailResults.push(sendRes);
 
@@ -1635,12 +1665,18 @@ exports.resendOfferEmail = async (req, res, next) => {
 // @route   GET /api/drives/email-config
 exports.getEmailConfig = async (req, res, next) => {
   try {
-    const hasGmail = Boolean(process.env.GMAIL_USER && (process.env.GMAIL_PASS || process.env.GMAIL_APP_PASSWORD));
+    const rawGmailPass = process.env.GMAIL_PASS || process.env.GMAIL_APP_PASSWORD;
+    const hasGmail = Boolean(process.env.GMAIL_USER && rawGmailPass && rawGmailPass.replace(/\s+/g, ''));
     const hasSmtp = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER);
+    const hasEmailJs = Boolean(
+      process.env.EMAILJS_SERVICE_ID &&
+      process.env.EMAILJS_TEMPLATE_ID &&
+      (process.env.EMAILJS_PUBLIC_KEY || process.env.EMAILJS_USER_ID)
+    );
 
     res.json({
-      configured: hasGmail || hasSmtp,
-      service: hasGmail ? 'Gmail' : hasSmtp ? 'Custom SMTP' : 'Unconfigured',
+      configured: hasGmail || hasSmtp || hasEmailJs,
+      service: hasEmailJs ? 'EmailJS' : hasGmail ? 'Gmail' : hasSmtp ? 'Custom SMTP' : 'Unconfigured',
       senderEmail: process.env.GMAIL_USER || process.env.SMTP_USER || process.env.EMAIL_FROM || '',
       smtpHost: process.env.SMTP_HOST || '',
       smtpPort: process.env.SMTP_PORT || '',
@@ -1717,12 +1753,19 @@ exports.saveEmailConfig = async (req, res, next) => {
   }
 };
 
-// @desc    Upload or import offer letter directly for a student on a drive
+// @desc    Upload or import offer letter directly for a student on a drive (and optionally email student)
 // @route   POST /api/drives/:id/offer-letter
 exports.uploadDriveOfferLetter = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { studentId, offerLetterUrl, offerLetterName } = req.body;
+    const {
+      studentId,
+      offerLetterUrl,
+      offerLetterName,
+      sendEmail = true,
+      customSubject,
+      customMessage,
+    } = req.body;
 
     if (!studentId || !offerLetterUrl) {
       return res.status(400).json({ message: 'studentId and offerLetterUrl are required' });
@@ -1762,6 +1805,7 @@ exports.uploadDriveOfferLetter = async (req, res, next) => {
         offerLetterName: fileName,
         offerLetterUploadedAt: now,
       });
+      finalItem = drive.finalSelectedStudents[drive.finalSelectedStudents.length - 1];
     }
 
     await drive.save();
@@ -1781,13 +1825,41 @@ exports.uploadDriveOfferLetter = async (req, res, next) => {
       });
     }
 
+    // 4. Send Offer Letter notification email if requested
+    let emailResult = null;
+    if (sendEmail && student.email) {
+      emailResult = await sendOfferLetterEmail({
+        student,
+        drive,
+        role: finalItem?.role || drive.role,
+        package: finalItem?.package || drive.package,
+        offerLetterName: fileName,
+        offerLetterUrl,
+        customSubject,
+        customMessage,
+      });
+
+      if (emailResult?.success && finalItem) {
+        finalItem.emailSent = true;
+        finalItem.emailSentAt = new Date();
+        await drive.save();
+      }
+    }
+
+    const mailMsg = sendEmail
+      ? emailResult?.success
+        ? ` and emailed to ${student.email}`
+        : ` (saved to Student Dashboard; email note: ${emailResult?.error || 'not sent'})`
+      : '';
+
     res.json({
-      message: `Offer letter imported successfully for ${student.name}!`,
+      message: `Offer letter published to ${student.name}'s Student Dashboard${mailMsg}!`,
       offerLetter: {
         url: offerLetterUrl,
         name: fileName,
         uploadedAt: now,
       },
+      emailResult,
     });
   } catch (error) {
     next(error);

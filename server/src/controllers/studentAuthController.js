@@ -1,11 +1,13 @@
 const jwt = require('jsonwebtoken');
 const Student = require('../models/Student');
+const { getJwtSecret } = require('../utils/jwtConfig');
+const { escapeRegex } = require('../utils/regexUtils');
 
 // Generate JWT for student
 const generateStudentToken = (id, rollNumber) => {
   return jwt.sign(
     { id, rollNumber, role: 'student' },
-    process.env.JWT_SECRET,
+    getJwtSecret(),
     { expiresIn: process.env.JWT_EXPIRE || '7d' }
   );
 };
@@ -21,12 +23,21 @@ exports.studentLogin = async (req, res, next) => {
     }
 
     const cleanRoll = rollNumber.trim();
-    // Search student by roll number case-insensitively
-    const student = await Student.findOne({
-      rollNumber: { $regex: new RegExp(`^${cleanRoll}$`, 'i') },
+    const escapedRoll = escapeRegex(cleanRoll);
+    // Search student by roll number (or email) case-insensitively
+    let student = await Student.findOne({
+      rollNumber: { $regex: new RegExp(`^${escapedRoll}$`, 'i') },
     })
       .select('+password')
       .populate('placementId');
+
+    if (!student) {
+      student = await Student.findOne({
+        email: cleanRoll.toLowerCase(),
+      })
+        .select('+password')
+        .populate('placementId');
+    }
 
     if (!student) {
       return res.status(401).json({ message: 'Roll number not found. Please contact placement office.' });

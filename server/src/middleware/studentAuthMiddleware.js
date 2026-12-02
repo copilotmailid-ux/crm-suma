@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const Student = require('../models/Student');
+const { getJwtSecret } = require('../utils/jwtConfig');
 
 const studentAuthMiddleware = async (req, res, next) => {
   try {
@@ -16,7 +17,7 @@ const studentAuthMiddleware = async (req, res, next) => {
       return res.status(401).json({ message: 'Not authorized, please login' });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, getJwtSecret());
 
     // Find student
     const student = await Student.findById(decoded.id);

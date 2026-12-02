@@ -13,7 +13,7 @@ const Company = require('../models/Company');
 const Placement = require('../models/Placement');
 const Alumni = require('../models/Alumni');
 const Drive = require('../models/Drive');
-const seedAdmin = require('./seedAdmin');
+const { seedLogins } = require('./seedLogins');
 
 const students = [
   // ===== Batch 2021-2025 =====
@@ -119,10 +119,7 @@ async function seedData(isStandalone = false) {
       console.log('MongoDB Connected for seeding...\n');
     }
 
-    // 1. Seed Admin Account
-    await seedAdmin();
-
-    // 2. Clear existing operational collections
+    // 1. Clear existing operational collections
     await Student.deleteMany({});
     await Company.deleteMany({});
     await Placement.deleteMany({});
@@ -130,9 +127,12 @@ async function seedData(isStandalone = false) {
     await Drive.deleteMany({});
     console.log('✓ Cleared existing operational collections\n');
 
-    // 3. Insert students
+    // 2. Insert students
     const createdStudents = await Student.insertMany(students);
     console.log(`✓ Seeded ${createdStudents.length} students`);
+
+    // 3. Seed default Admin & Student login accounts (admin/123, deva/123)
+    await seedLogins(false, { resetPassword: true });
 
     // 4. Insert companies
     const createdCompanies = await Company.insertMany(companies);
@@ -377,7 +377,8 @@ async function seedData(isStandalone = false) {
     console.log('======================================================');
     console.log('       🎉 SEEDING COMPLETED SUCCESSFULLY! 🎉         ');
     console.log('======================================================');
-    console.log(` 🔑 Admin Account : admin@placementcell.com / Admin@123`);
+    console.log(` 🔑 Admin Login   : admin / 123 (and admin@placementcell.com / Admin@123)`);
+    console.log(` 🎓 Student Login : deva / 123`);
     console.log(` 👨‍🎓 Students     : ${createdStudents.length}`);
     console.log(` 🏢 Companies    : ${createdCompanies.length}`);
     console.log(` 🎯 Placements   : ${placementCount}`);

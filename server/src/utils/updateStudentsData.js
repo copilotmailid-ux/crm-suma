@@ -100,7 +100,7 @@ async function updateAllStudents(isStandalone = false) {
       console.log('✅ Connected to MongoDB');
     }
 
-    const students = await Student.find({});
+    const students = await Student.find({}).select('+password');
     console.log(`Found ${students.length} students to update.`);
 
     // Pre-hash default password "Student@123" once for high performance

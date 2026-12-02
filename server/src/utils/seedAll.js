@@ -7,8 +7,8 @@
 
 require('dotenv').config();
 const mongoose = require('mongoose');
-const seedAdmin = require('./seedAdmin');
 const seedData = require('./seedData');
+const { seedLogins } = require('./seedLogins');
 const seedPlacementEvents = require('./seedEvents');
 const updateAllStudents = require('./updateStudentsData');
 const { ensureSeeded: seedTimeTable } = require('../controllers/facultyController');
@@ -26,9 +26,9 @@ async function seedAll(isStandalone = true) {
       console.log('✅ Connected to MongoDB\n');
     }
 
-    // 1. Seed Admin
-    console.log('1️⃣ Seeding Super Admin...');
-    await seedAdmin();
+    // 1. Seed Default Logins (Admin: admin/123 & Student: deva/123)
+    console.log('1️⃣ Seeding Default Admin & Student Logins...');
+    await seedLogins(false, { resetPassword: true });
 
     // 2. Check if students/companies exist, seed baseline if empty
     const Student = require('../models/Student');

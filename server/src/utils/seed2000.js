@@ -12,6 +12,7 @@ const Student = require('../models/Student');
 const Company = require('../models/Company');
 const Placement = require('../models/Placement');
 const Alumni = require('../models/Alumni');
+const { seedLogins } = require('./seedLogins');
 
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/placement-crm';
 
@@ -634,6 +635,9 @@ async function runSeed(isStandalone = false) {
       const insertedAlumni = await Alumni.insertMany(alumniToInsert);
       console.log(`✓ Inserted ${insertedAlumni.length} alumni records.`);
     }
+
+    // 6.5 Ensure default Admin & Student logins (admin/123, deva/123)
+    await seedLogins(false, { resetPassword: true });
 
     // 7. Verification & Summary Report
     const totalStudents = await Student.countDocuments();

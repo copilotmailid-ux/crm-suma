@@ -12,6 +12,7 @@ const alumniRoutes = require('./routes/alumniRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
 const driveRoutes = require('./routes/driveRoutes');
 const facultyRoutes = require('./routes/facultyRoutes');
+const dpcRoutes = require('./routes/dpcRoutes');
 const eventRoutes = require('./routes/eventRoutes');
 
 const app = express();
@@ -31,6 +32,7 @@ app.use('/api/alumni', alumniRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/drives', driveRoutes);
 app.use('/api/faculty', facultyRoutes);
+app.use('/api/dpc', dpcRoutes);
 app.use('/api/events', eventRoutes);
 
 // Health check

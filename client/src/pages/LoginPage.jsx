@@ -57,7 +57,9 @@ const LoginPage = () => {
     } catch (err) {
       setError(
         err.response?.data?.message ||
-          (activeTab === 'student' ? 'Student login failed. Check Roll Number & Password' : 'Admin login failed. Check Email & Password')
+          (activeTab === 'student'
+            ? 'Student login failed. Check Roll Number & Password'
+            : 'Admin login failed. Check Username/Email & Password')
       );
     } finally {
       setLoading(false);
@@ -129,7 +131,7 @@ const LoginPage = () => {
                   id="student-roll"
                   className="form-input"
                   type="text"
-                  placeholder="e.g. 21CSE001, 22IT015"
+                  placeholder="e.g. DEVA, 21CSE001, 22IT015"
                   value={rollNumber}
                   onChange={(e) => setRollNumber(e.target.value.toUpperCase())}
                   required
@@ -168,12 +170,12 @@ const LoginPage = () => {
           ) : (
             <>
               <div className="form-group">
-                <label className="form-label" htmlFor="login-email">Admin Email Address</label>
+                <label className="form-label" htmlFor="login-email">Admin Username or Email</label>
                 <input
                   id="login-email"
                   className="form-input"
-                  type="email"
-                  placeholder="admin@placementcell.com"
+                  type="text"
+                  placeholder="admin or admin@placementcell.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required

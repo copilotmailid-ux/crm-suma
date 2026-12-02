@@ -28,6 +28,7 @@ import {
   HiOutlineHome,
   HiOutlineArrowRight,
   HiOutlineClipboardCheck,
+  HiOutlineDownload,
   HiOutlineDocumentText,
 } from 'react-icons/hi';
 import toast from 'react-hot-toast';
@@ -435,6 +436,227 @@ const StudentPortalPage = () => {
     return null;
   };
 
+  // Resolve official offer letter details for the logged-in student on a given drive
+  const getDriveOffer = (drive) => {
+    if (!student || !drive) return null;
+    const sId = student._id?.toString();
+    const finalEntry = (drive.finalSelectedStudents || []).find(
+      (f) => (f.studentId?._id || f.studentId)?.toString() === sId
+    );
+    const linkedPlacement =
+      student.placementId &&
+      ((student.placementId.driveId?._id || student.placementId.driveId)?.toString() ===
+        drive._id?.toString() ||
+        student.placementId.companyName === drive.companyName)
+        ? student.placementId
+        : null;
+
+    if (!finalEntry && !linkedPlacement) return null;
+
+    const offerLetterUrl =
+      finalEntry?.offerLetterUrl ||
+      linkedPlacement?.offerLetterUrl ||
+      (student.isPlaced && !drive.finalSelectedStudents?.length ? student.offerLetterUrl : null) ||
+      null;
+    const offerLetterName =
+      finalEntry?.offerLetterName ||
+      linkedPlacement?.offerLetterName ||
+      student.offerLetterName ||
+      `${drive.companyName || 'Company'}_Offer_Letter.pdf`;
+    const offerLetterUploadedAt =
+      finalEntry?.offerLetterUploadedAt ||
+      linkedPlacement?.offerLetterUploadedAt ||
+      student.offerLetterUploadedAt ||
+      null;
+
+    return {
+      driveId: drive._id,
+      companyName: drive.companyName,
+      role: finalEntry?.role || finalEntry?.roleOffered || drive.role || linkedPlacement?.role || 'Placed Candidate',
+      packageLpa: finalEntry?.package ?? finalEntry?.packageOffered ?? drive.package ?? linkedPlacement?.package ?? 0,
+      selectedAt: finalEntry?.placementDate || finalEntry?.selectedAt || linkedPlacement?.offerDate || null,
+      offerLetterUrl,
+      offerLetterName,
+      offerLetterUploadedAt,
+    };
+  };
+
+  // All placement offers & uploaded offer letters for the logged-in student
+  const studentOffers = (() => {
+    if (!student) return [];
+    const offers = [];
+    const seenDriveIds = new Set();
+
+    (drives || []).forEach((d) => {
+      const status = getStudentDriveStatus(d);
+      const offer = getDriveOffer(d);
+      if (offer || status?.type === 'placed') {
+        seenDriveIds.add(d._id?.toString());
+        offers.push(
+          offer || {
+            driveId: d._id,
+            companyName: d.companyName,
+            role: d.role,
+            packageLpa: d.package,
+            offerLetterUrl: null,
+            offerLetterName: `${d.companyName || 'Company'}_Offer_Letter.pdf`,
+            offerLetterUploadedAt: null,
+          }
+        );
+      }
+    });
+
+    const p = student.placementId && typeof student.placementId === 'object' ? student.placementId : null;
+    const pDriveId = (p?.driveId?._id || p?.driveId)?.toString();
+    if ((p || student.offerLetterUrl || student.isPlaced) && (!pDriveId || !seenDriveIds.has(pDriveId))) {
+      const companyName = p?.companyName || student.placedCompany || 'Recruiting Partner';
+      const alreadyListed = offers.some((o) => o.companyName === companyName);
+      if (!alreadyListed) {
+        offers.push({
+          driveId: pDriveId || null,
+          companyName,
+          role: p?.role || student.placedRole || 'Placed Candidate',
+          packageLpa: p?.package || student.placedPackage || 0,
+          offerLetterUrl: p?.offerLetterUrl || student.offerLetterUrl || null,
+          offerLetterName: p?.offerLetterName || student.offerLetterName || `${companyName}_Offer_Letter.pdf`,
+          offerLetterUploadedAt: p?.offerLetterUploadedAt || student.offerLetterUploadedAt || null,
+        });
+      }
+    }
+
+    return offers;
+  })();
+
+  // Open offer letter in a new browser tab (converts base64 data URI to Blob URL for PDFs)
+  const handleViewOfferLetter = (offerUrl) => {
+    if (!offerUrl) return;
+    if (offerUrl.startsWith('data:')) {
+      try {
+        const [header, base64] = offerUrl.split(',');
+        const mimeMatch = header.match(/data:([^;]+);/);
+        const mimeType = mimeMatch ? mimeMatch[1] : 'application/pdf';
+        const byteChars = atob(base64);
+        const byteNumbers = new Array(byteChars.length);
+        for (let i = 0; i < byteChars.length; i += 1) {
+          byteNumbers[i] = byteChars.charCodeAt(i);
+        }
+        const blob = new Blob([new Uint8Array(byteNumbers)], { type: mimeType });
+        const blobUrl = URL.createObjectURL(blob);
+        window.open(blobUrl, '_blank', 'noopener,noreferrer');
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        return;
+      } catch {
+        // Fallback to direct download below
+      }
+    }
+    window.open(offerUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  // Download offer letter directly
+  const handleDownloadOfferLetter = (offerUrl, offerName = 'Offer_Letter.pdf') => {
+    if (!offerUrl) return;
+    if (offerUrl.startsWith('data:')) {
+      const a = document.createElement('a');
+      a.href = offerUrl;
+      a.download = offerName || 'Offer_Letter.pdf';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } else {
+      window.open(offerUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  // Shared UI for viewing/downloading an uploaded offer letter (or showing pending notice)
+  const renderOfferActions = (offer, compact = false) => {
+    if (!offer) return null;
+    if (!offer.offerLetterUrl) {
+      return (
+        <div
+          style={{
+            marginTop: compact ? '8px' : '10px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            fontSize: compact ? '0.75rem' : '0.78rem',
+            fontWeight: 600,
+            color: '#92400e',
+            background: '#fef3c7',
+            border: '1px solid #fde68a',
+            borderRadius: '6px',
+            padding: compact ? '4px 9px' : '5px 11px',
+          }}
+        >
+          <HiOutlineClock size={14} />
+          <span>Offer Letter Pending Upload from Placement Cell</span>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        style={{
+          marginTop: compact ? '8px' : '10px',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: '8px',
+        }}
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleViewOfferLetter(offer.offerLetterUrl);
+          }}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '5px',
+            padding: compact ? '5px 10px' : '7px 13px',
+            borderRadius: '7px',
+            border: '1px solid #16a34a',
+            background: '#ffffff',
+            color: '#15803d',
+            fontWeight: 700,
+            fontSize: compact ? '0.76rem' : '0.81rem',
+            cursor: 'pointer',
+          }}
+        >
+          <HiOutlineDocumentText size={15} />
+          View Offer Letter
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleDownloadOfferLetter(offer.offerLetterUrl, offer.offerLetterName);
+          }}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '5px',
+            padding: compact ? '5px 10px' : '7px 13px',
+            borderRadius: '7px',
+            border: 'none',
+            background: '#15803d',
+            color: '#ffffff',
+            fontWeight: 700,
+            fontSize: compact ? '0.76rem' : '0.81rem',
+            cursor: 'pointer',
+          }}
+        >
+          <HiOutlineDownload size={15} />
+          Download{compact ? '' : ' Offer Letter'}
+        </button>
+        {!compact && offer.offerLetterUploadedAt && (
+          <span style={{ fontSize: '0.74rem', color: '#166534', opacity: 0.85 }}>
+            Published {new Date(offer.offerLetterUploadedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+          </span>
+        )}
+      </div>
+    );
+  };
 
   // Get all rounds for a drive (handles both drive.rounds array and parsed selectionProcess)
   const getDriveRoundsList = (drive) => {
@@ -1130,6 +1352,88 @@ const StudentPortalPage = () => {
                 </div>
               </div>
 
+              {/* Placement Offers & Official Offer Letters Section */}
+              {studentOffers.length > 0 && (
+                <div
+                  style={{
+                    background: 'linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)',
+                    border: '1px solid #86efac',
+                    borderRadius: '14px',
+                    padding: '18px 20px',
+                    marginBottom: '22px',
+                    boxShadow: '0 4px 14px rgba(21, 128, 61, 0.08)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '1.25rem' }}>🏆</span>
+                      <div>
+                        <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#14532d' }}>
+                          My Placement Offers & Official Offer Letters
+                        </h3>
+                        <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#166534' }}>
+                          Download official offer letters uploaded by the Placement Cell as soon as received from recruiters.
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        background: '#15803d',
+                        color: '#ffffff',
+                        padding: '3px 10px',
+                        borderRadius: '999px',
+                        fontSize: '0.74rem',
+                        fontWeight: 700,
+                      }}
+                    >
+                      {studentOffers.length} Offer{studentOffers.length > 1 ? 's' : ''}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px' }}>
+                    {studentOffers.map((offer, idx) => (
+                      <div
+                        key={offer.driveId || `${offer.companyName}-${idx}`}
+                        style={{
+                          background: '#ffffff',
+                          border: '1px solid #bbf7d0',
+                          borderRadius: '10px',
+                          padding: '14px 16px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                          <div>
+                            <div style={{ fontWeight: 800, fontSize: '0.96rem', color: '#111827' }}>{offer.companyName}</div>
+                            <div style={{ fontSize: '0.82rem', color: '#374151', marginTop: '2px' }}>
+                              {offer.role}
+                              {offer.packageLpa ? ` • ₹${offer.packageLpa} LPA` : ''}
+                            </div>
+                          </div>
+                          <span
+                            style={{
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              padding: '3px 8px',
+                              borderRadius: '999px',
+                              background: offer.offerLetterUrl ? '#dcfce7' : '#fef3c7',
+                              color: offer.offerLetterUrl ? '#166534' : '#92400e',
+                            }}
+                          >
+                            {offer.offerLetterUrl ? 'Offer Letter Ready' : 'Pending Upload'}
+                          </span>
+                        </div>
+                        {offer.offerLetterName && offer.offerLetterUrl && (
+                          <div style={{ fontSize: '0.75rem', color: '#6b7280', marginTop: '6px' }}>
+                            📄 {offer.offerLetterName}
+                          </div>
+                        )}
+                        {renderOfferActions(offer, false)}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Two-Column Grid: Upcoming Placement Drives & Upcoming Training Events */}
               <div className="student-dash-grid">
                 {/* 1. Upcoming Placement Drives */}
@@ -1659,6 +1963,7 @@ const StudentPortalPage = () => {
                         {(() => {
                           const statusObj = getStudentDriveStatus(drive);
                           if (!statusObj) return null;
+                          const driveOffer = statusObj.type === 'placed' ? getDriveOffer(drive) : null;
                           return (
                             <div
                               style={{
@@ -1675,6 +1980,7 @@ const StudentPortalPage = () => {
                                 <span>{statusObj.title}</span>
                               </div>
                               <div style={{ opacity: 0.9 }}>{statusObj.message}</div>
+                              {statusObj.type === 'placed' && renderOfferActions(driveOffer || { offerLetterUrl: null }, true)}
                             </div>
                           );
                         })()}
@@ -2762,6 +3068,8 @@ const StudentPortalPage = () => {
                           </span>
                         </div>
                         <div style={{ fontSize: '0.82rem', opacity: 0.95 }}>{overallStatus.message}</div>
+                        {overallStatus.type === 'placed' &&
+                          renderOfferActions(getDriveOffer(selectedDrive) || { offerLetterUrl: null }, false)}
                         {overallStatus.remarks && (
                           <div style={{ fontSize: '0.78rem', marginTop: '6px', fontStyle: 'italic', background: 'rgba(255,255,255,0.6)', padding: '6px 10px', borderRadius: '6px' }}>
                             💬 Interviewer Feedback: {overallStatus.remarks}

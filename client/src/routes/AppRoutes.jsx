@@ -12,6 +12,7 @@ import AlumniPage from '../pages/AlumniPage';
 import AnalysisPage from '../pages/AnalysisPage';
 import DrivesPage from '../pages/DrivesPage';
 import WillingnessFormsPage from '../pages/WillingnessFormsPage';
+import DpcPage from '../pages/DpcPage';
 import StudentPortalPage from '../pages/StudentPortalPage';
 import FacultyTimetablePage from '../pages/FacultyTimetablePage';
 import EventsPage from '../pages/EventsPage';
@@ -85,6 +86,7 @@ const AppRoutes = () => {
               <Routes>
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/students" element={<StudentsPage />} />
+                <Route path="/dpc" element={<DpcPage />} />
                 <Route path="/drives" element={<DrivesPage />} />
                 <Route path="/willingness-forms" element={<WillingnessFormsPage />} />
                 <Route path="/companies" element={<CompaniesPage />} />

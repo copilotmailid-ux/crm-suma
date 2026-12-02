@@ -7,6 +7,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "seed": "node src/utils/seedData.js",
+    "seed:logins": "node src/utils/seedLogins.js",
     "seed:all": "node src/utils/seedAll.js",
     "seed:events": "node src/utils/seedEvents.js",
     "seed:students": "node src/utils/updateStudentsData.js",
